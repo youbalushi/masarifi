@@ -665,8 +665,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.0.4';
-const APP_BUILD = '45';
+const APP_VERSION = '2.0.5';
+const APP_BUILD = '46';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -2966,7 +2966,6 @@ class Component extends DCLogic {
         question = 'أضيفه كدخل؟'; path = ICONS.piggy; tone = 'ok';
         A('دخل لمرة واحدة', () => this.creditOnce(p.id), true);
         A('هذا راتبي', () => this.salaryYes(p.id));
-        if (this.accOfPend(p)) A('مو لي · اعزله', () => this.holdNotMine(p.id));
         A('تجاهل', ign);
       } else if (k === 'salary') {
         title = 'نزل راتبك؟'; sub = (p.bank ? bankOf(p.bank).ar + ' · ' : '') + (p.last4 ? '••' + p.last4 + ' · ' : '') + d;
@@ -2974,7 +2973,6 @@ class Component extends DCLogic {
         path = ICONS.piggy; tone = 'ok';
         A('نعم، ابدأ شهر جديد', () => this.salaryYes(p.id), true);
         A('لا، دخل لمرة واحدة', () => this.creditOnce(p.id));
-        if (this.accOfPend(p)) A('مو لي · اعزله', () => this.holdNotMine(p.id));
         A('تجاهل', ign);
       } else if (k === 'inst') {
         sub = 'موعد القسط · ' + d;
@@ -3486,7 +3484,7 @@ class Component extends DCLogic {
       monthLabel: AR_M[now.getMonth()] + ' ' + now.getFullYear(),
       totalStr: fmt(allSpent), fixedStr: fmt(instPaid), incomeStr: incomeSum > 0 ? fmt(incomeSum) : '—',
       remainStr: incomeSum > 0 ? fmt(incomeSum - allSpent) : '—', noIncome: incomeSum <= 0, spentW: spentW.toFixed(1),
-      hasPending: st.pending.length > 0, pendingCount: String(st.pending.length), pendingView: pendingView.map((v, i) => { const p = st.pending[i]; const hh = p && ['suggest', 'unclear', 'transfer'].indexOf(p.kind) !== -1 ? this.heldFor(p) : null; if (hh) { v = Object.assign({}, v, { question: 'رجّعت المبلغ المعزول "' + hh.h.title + '"؟ ' + v.question, actions: [{ label: 'رجّعت المعزول لصاحبه', fn: () => this.releaseHeldFromPend(p.id), cbg: 'var(--accent)', cfg: '#FFFFFF' }].concat((v.actions || []).map((x) => Object.assign({}, x, { cbg: 'var(--chip)', cfg: 'var(--ink2)' }))) }); } return p && p.newSender ? Object.assign({}, v, { question: '⚠️ أول رسالة توصلني من "' + p.sender + '". تأكد إنها من البنك قبل لا توافق. ' + v.question, bd: '#E0A458' }) : v; }),
+      hasPending: st.pending.length > 0, pendingCount: String(st.pending.length), pendingView: pendingView.map((v, i) => { const p = st.pending[i]; return p && p.newSender ? Object.assign({}, v, { question: '⚠️ أول رسالة توصلني من "' + p.sender + '". تأكد إنها من البنك قبل لا توافق. ' + v.question, bd: '#E0A458' }) : v; }),
       recent: st.txns.filter((x) => !x.trip).slice(0, 8).map(rowOf), noTx: !st.txns.some((x) => !x.trip),
       tripOn, tripOff: !tripOn, tripDest: trip ? trip.dest : '', tripCur: trip ? trip.cur : '',
       tripSpentStr: fmt(tripSpent), tripLocalStr: Math.round(tripSpent / rate).toLocaleString('en-US'),
