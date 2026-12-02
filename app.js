@@ -671,15 +671,15 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.0.9';
-const APP_BUILD = '50';
+const APP_VERSION = '2.1.0';
+const APP_BUILD = '51';
 
 function makeInitialState() {
   const now0 = new Date();
   return {
     screen: 'onboard', obStep: 0, tab: 'sms', txns: [], pending: [], nextId: 0, learned: {},
     accounts: [], ob: { bank: '', type: 'acc', last4: '', bal: '' }, showAccForm: false,
-    installments: [], ins: { name: '', total: '', monthly: '', paid: '', due: '', auto: false }, inOnce: true, inDate: '', inSalary: false, inSalDate: '',
+    installments: [], ins: { name: '', total: '', monthly: '', paid: '', due: '', auto: false }, inOnce: true, inDate: '', inSalary: false, inSalDate: '', inAcc: null,
     smsText: '', catPick: null, showPick: false,
     mAmt: '', mName: '', mCat: null, rStage: 'idle',
     trip: null, tf: { dest: '', cur: null, budget: '', manual: false, from: '', to: '' }, tfPick: false, lastTrip: null,
@@ -870,6 +870,31 @@ class Component extends DCLogic {
     this.accBalRows(a).forEach((r) => { if (r.k === 'l' && r.e.ref != null) map[r.e.ref] = r.e.bal; else if (r.k === 't') map[r.t.id] = r.bal; });
     return map;
   }
+  // دخل يدوي ينضاف لرصيد حساب (أو ينشال لما يتحذف)
+  creditAcc(accId, amount, label, ref, sign) {
+    const st = this.state, a = st.accounts.find((x) => x.id === accId);
+    if (!a || !(amount > 0)) return false;
+    const delta = Math.round((a.type === 'card' ? -1 : 1) * (sign || 1) * amount * 1000) / 1000;
+    const bal = Math.round(((a.balance || 0) + delta) * 1000) / 1000;
+    const d = new Date(), led = Object.assign({}, st.ledger || {});
+    led[a.id] = [{ id: this.newId(), at: Date.now(), delta, bal, label, ref, inc: true, date: d.getDate() + ' ' + AR_M[d.getMonth()] }].concat(led[a.id] || []).slice(0, 300);
+    this.setState({ accounts: st.accounts.map((x) => x.id === a.id ? Object.assign({}, x, { balance: bal }) : x), ledger: led });
+    return true;
+  }
+  // الدخل المتكرر المربوط بحساب: ينضاف لرصيده في يومه كل شهر
+  checkDueInc() {
+    const st = this.state, now = new Date(), ym = now.getFullYear() + '-' + (now.getMonth() + 1);
+    const due = st.income.filter((x) => !x.once && x.accId && x.day && now.getDate() >= x.day && x.lastCr !== ym && st.accounts.some((a) => a.id === x.accId));
+    if (!due.length) return;
+    let accounts = st.accounts; const led = Object.assign({}, st.ledger || {}), d = now.getDate() + ' ' + AR_M[now.getMonth()];
+    due.forEach((x) => {
+      accounts = accounts.map((a) => { if (a.id !== x.accId) return a; const delta = (a.type === 'card' ? -1 : 1) * x.amount, bal = Math.round(((a.balance || 0) + delta) * 1000) / 1000;
+        led[a.id] = [{ id: this.newId(), at: Date.now(), delta, bal, label: x.name, ref: 'i' + x.id + ym, inc: true, date: d }].concat(led[a.id] || []).slice(0, 300);
+        return Object.assign({}, a, { balance: bal }); });
+    });
+    this.setState({ accounts, ledger: led, income: st.income.map((x) => due.indexOf(x) !== -1 ? Object.assign({}, x, { lastCr: ym }) : x) });
+    this.say('انضاف ' + due.map((x) => x.name).join(' و') + ' لرصيد حسابك');
+  }
   // سجل حركة الرصيد: مع كل تغير في رصيد حساب نحفظ السبب والرصيد بعده
   recordLedger(ps) {
     const st = this.state;
@@ -909,6 +934,7 @@ class Component extends DCLogic {
     if (stale.length) this.setState({ pending: st.pending.filter((x) => stale.indexOf(x) === -1) });
   }
   checkDueInst() {
+    this.timers.push(setTimeout(() => { try { this.checkDueInc(); } catch (e) {} }, 80));
     try { this.cleanInstPending(); } catch (e) {}
     try { this.syncSubs(); } catch (e) {}
     try { this.checkDueGoals(); } catch (e) {}
@@ -2240,7 +2266,11 @@ class Component extends DCLogic {
       let ts = new Date(q[0], q[1] - 1, q[2], 0, 0, 0).getTime();
       if (isoOf(ts) === isoOf(Date.now())) ts = Date.now();
       if (!(ts > 0) || ts > Date.now()) { this.say('تاريخ الراتب ما يكون بعد اليوم'); return; }
-      if (this.startCycle({ amount: a, ts, name: (this.state.inName || '').trim() || 'الراتب' })) this.setState({ inName: '', inAmt: '', inSalary: false, inSalDate: '' });
+      const acc = this.state.inAcc, nm = (this.state.inName || '').trim() || 'الراتب';
+      if (this.startCycle({ amount: a, ts, name: nm })) {
+        this.setState({ inName: '', inAmt: '', inSalary: false, inSalDate: '' });
+        if (acc) this.timers.push(setTimeout(() => { this.creditAcc(acc, a, nm, 'i' + ts); const inc = this.state.income.slice(), k = inc.map((x) => !x.once && x.amount === a).lastIndexOf(true); if (k !== -1) { inc[k] = Object.assign({}, inc[k], { accId: acc }); this.setState({ income: inc }); } }, 60));
+      }
       return;
     }
     if (!this.state.inName.trim() || !(a > 0)) { this.say('اكتب الاسم والمبلغ'); return; }
@@ -2248,8 +2278,15 @@ class Component extends DCLogic {
     const once = this.state.inOnce;
     let day = null;
     if (!once) { const p = String(this.state.inDate || '').split('-').map(Number); if (p.length !== 3 || !p[0]) { this.say('حدد تاريخ التكرار الشهري'); return; } day = p[2]; }
-    this.setState({ income: this.state.income.concat([{ id, name: this.state.inName.trim(), amount: a, once, day, ts: Date.now(), dateShort: todayLabels().dateShort }]), inName: '', inAmt: '', inDate: '' });
-    this.say(once ? 'انضاف الدخل' : 'انضاف كدخل يتكرر كل شهر يوم ' + day);
+    const acc = this.state.inAcc && this.state.accounts.some((x) => x.id === this.state.inAcc) ? this.state.inAcc : null;
+    const now = new Date(), ym = now.getFullYear() + '-' + (now.getMonth() + 1);
+    const it = { id, name: this.state.inName.trim(), amount: a, once, day, ts: Date.now(), dateShort: todayLabels().dateShort };
+    if (acc) { it.accId = acc; if (once) it.credited = true; else if (now.getDate() >= day) it.lastCr = ym; }
+    this.setState({ income: this.state.income.concat([it]), inName: '', inAmt: '', inDate: '' });
+    const credNow = acc && (once || now.getDate() >= day);
+    if (credNow) this.timers.push(setTimeout(() => this.creditAcc(acc, a, it.name, 'i' + id), 30));
+    const an = acc ? accLabel(this.state.accounts.find((x) => x.id === acc)) : '';
+    this.say((once ? 'انضاف الدخل' : 'انضاف كدخل يتكرر كل شهر يوم ' + day) + (acc ? (credNow ? ' · وزاد رصيد ' + an : ' · وبينضاف لرصيد ' + an + ' يوم ' + day) : ''));
   }
   addFixed() {
     const a = parseFloat(this.state.fxAmt);
@@ -2839,7 +2876,7 @@ class Component extends DCLogic {
           const e = r.e, t = e.ref != null ? st.txns.find((x) => x.id === e.ref) : null, pend = e.ref != null ? st.pending.find((x) => x.id === e.ref) : null;
           const c = t ? (catMap[t.catId] || catMap.other) : null, up = (isCard ? -e.delta : e.delta) > 0;
           const mv = e.move ? (st.moves || []).find((x) => 'm' + x.id === e.ref) : null;
-          return { merchant: t ? t.merchant : e.label, ar: t ? c.ar + (t.trip ? ' · رحلة' : '') : (pend ? 'بانتظار موافقتك' : (e.move ? 'تحويل بين حساباتك' : (e.adj ? 'عدّلته بيدك' : (e.ref != null ? 'ما انسجلت كعملية' : 'تغير الرصيد')))),
+          return { merchant: t ? t.merchant : e.label, ar: t ? c.ar + (t.trip ? ' · رحلة' : '') : (pend ? 'بانتظار موافقتك' : (e.move ? 'تحويل بين حساباتك' : (e.inc ? (/^حذف دخل/.test(e.label || '') ? 'رجع الرصيد بعد الحذف' : 'دخل أضفته بيدك') : e.adj ? 'عدّلته بيدك' : (e.ref != null ? 'ما انسجلت كعملية' : 'تغير الرصيد')))),
             color: t ? c.color : (up ? '#23624D' : (e.move ? '#2D4A6B' : '#8A6A2A')), bg: t ? c.bg : (up ? '#E3F0EA' : (e.move ? '#E3E9F3' : '#F6EEDC')), path: t ? ICONS[c.ic] : (e.move ? ICONS.repeat : (up ? ICONS.piggy : ICONS.question)),
             amt: (up ? '+' : '-') + fmt(Math.abs(e.delta)), amtC: up ? '#23624D' : 'var(--ink)', date: e.date || '', hasBal: true, bal: fmt(e.bal), delay: i * 40,
             open: () => { if (t) this.openTx(t.id); else if (mv) this.setState({ modal: { type: 'move', id: mv.id } }); } };
@@ -3578,7 +3615,9 @@ class Component extends DCLogic {
 
       statRows, donutBg, insights, tips,
 
-      incomeView: st.income.map((x) => ({ name: x.name, amt: fmt(x.amount), sub: x.once ? 'يدوي · ' + (x.dateShort || '') : ((x.salary || (/راتب/.test(x.name) && !x.day)) ? 'نزل ' + st.cycleStartLabel + ' · يبدأ منه الشهر' : 'يتكرر تلقائياً كل شهر' + (x.day ? ' يوم ' + x.day : '')), tagC: x.once ? '#A85A2C' : 'var(--accent)', remove: () => this.setState({ income: this.state.income.filter((y) => y.id !== x.id) }) })),
+      incomeView: st.income.map((x) => ({ name: x.name, amt: fmt(x.amount), sub: (x.accId && st.accounts.find((a) => a.id === x.accId) ? 'في ' + accLabel(st.accounts.find((a) => a.id === x.accId)) + ' · ' : '') + (x.once ? 'يدوي · ' + (x.dateShort || '') : ((x.salary || (/راتب/.test(x.name) && !x.day)) ? 'نزل ' + st.cycleStartLabel + ' · يبدأ منه الشهر' : 'يتكرر تلقائياً كل شهر' + (x.day ? ' يوم ' + x.day : ''))), tagC: x.once ? '#A85A2C' : 'var(--accent)', remove: () => { this.setState({ income: this.state.income.filter((y) => y.id !== x.id) }); if (x.accId && x.once && x.credited) this.timers.push(setTimeout(() => this.creditAcc(x.accId, x.amount, 'حذف دخل: ' + x.name, 'i' + x.id + 'd', -1), 30)); } })),
+      inAccChips: [{ id: null, ar: 'بدون حساب' }].concat(st.accounts.map((a) => ({ id: a.id, ar: a.type === 'cash' ? 'نقد' : (a.name || bankOf(a.bank).short) + (a.last4 ? ' ••' + a.last4 : '') }))).map((c) => { const sel = (st.inAcc || null) === c.id; return { ar: c.ar, aria: sel ? 'true' : 'false', cbg: sel ? 'var(--soft)' : 'var(--surface)', cbd: sel ? 'var(--accent)' : 'var(--line)', cfg: sel ? 'var(--accentText)' : 'var(--ink)', pick: () => this.setState({ inAcc: c.id }) }; }),
+      hasInAcc: st.accounts.length > 0, inAccNote: st.inAcc ? 'المبلغ ينضاف لرصيد الحساب. لا تختاره إذا بتوصلك رسالة إيداع من البنك، عشان ما ينحسب مرتين.' : 'ما يغيّر رصيد أي حساب. يناسب الدخل اللي توصلك رسالته من البنك.',
       inTypeChips, inRepOn: !st.inOnce, inRepSw: { bg: !st.inOnce ? 'var(--accent)' : 'var(--off)', x: knobX(!st.inOnce, 20), aria: !st.inOnce ? 'true' : 'false' },
       toggleInRep: () => this.setState({ inOnce: !this.state.inOnce }), inDate: st.inDate || '', onInDate: (e) => this.setState({ inDate: e.target.value }),
       cycleStartLabel: st.cycleStartLabel, cycleStartIso: isoOf(st.cycleStart), todayIso: isoOf(Date.now()), onCycleStart: (e) => this.setCycleStart(e.target.value),
