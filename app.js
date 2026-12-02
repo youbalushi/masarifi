@@ -364,7 +364,8 @@ function accDigitsOf(text) {
   return ad.head || ad.tail ? ad : null;
 }
 // رسالة بنك فعلية: فيها رقم حساب أو بطاقة (الفواتير وتنبيهات الشركات ما فيها)
-const OTP_RE = /\bOTP\b|one[\s-]*time\s*pass|verification\s*code|رمز\s*(?:التحقق|التفعيل|سري)|كلمة\s*(?:المرور|السر)\s*(?:لمرة|المؤقتة)/i;
+// رسائل رمز التحقق، والعمليات اللي ما تمت (مرفوضة أو الرصيد ما يكفي): ما تنحسب
+const OTP_RE = /\bOTP\b|one[\s-]*time\s*pass|verification\s*code|\bdeclined\b|insufficient|unsuccessful|\brejected\b|not\s+(?:been\s+)?(?:processed|completed|successful)|تم رفض|مرفوضة|لم تتم|لم تنجح|غير كافي?|رمز\s*(?:التحقق|التفعيل|سري)|كلمة\s*(?:المرور|السر)\s*(?:لمرة|المؤقتة)/i;
 function hasAccOrCard(text) {
   if (OTP_RE.test(text || '')) return false;
   if (accDigitsOf(text)) return true;
@@ -407,6 +408,7 @@ function accHit(d, ad) {
   return false;
 }
 function parseSms(text, learned, accounts) {
+  if (OTP_RE.test(text || '')) return { ok: false, reason: 'otp_or_declined' };
   const p = parseSmsCore(text, learned);
   if (!p || !p.ok) return p;
   if (p.msgTs && !p.ts) p.ts = p.msgTs;
@@ -665,8 +667,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.0.5';
-const APP_BUILD = '46';
+const APP_VERSION = '2.0.6';
+const APP_BUILD = '47';
 
 function makeInitialState() {
   const now0 = new Date();
