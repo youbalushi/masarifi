@@ -366,8 +366,12 @@ function accDigitsOf(text) {
 // رسالة بنك فعلية: فيها رقم حساب أو بطاقة (الفواتير وتنبيهات الشركات ما فيها)
 // رسائل رمز التحقق، والعمليات اللي ما تمت (مرفوضة أو الرصيد ما يكفي): ما تنحسب
 const OTP_RE = /\bOTP\b|one[\s-]*time\s*pass|verification\s*code|\bdeclined\b|insufficient|unsuccessful|\brejected\b|not\s+(?:been\s+)?(?:processed|completed|successful)|تم رفض|مرفوضة|لم تتم|لم تنجح|غير كافي?|رمز\s*(?:التحقق|التفعيل|سري)|كلمة\s*(?:المرور|السر)\s*(?:لمرة|المؤقتة)/i;
+// إيداع فيه الرصيد الجديد بس بدون رقم حساب (مثل رسالة الراتب من بعض البنوك)
+const NOACC_CREDIT_RE = /(salary|credited|deposited|إيداع|راتب)[\s\S]*(available|avl\.?|new|current)\s*bal/i;
+function tplKey(text) { return String(text || '').replace(/[\d.,:\/]+/g, '#').replace(/\s+/g, ' ').trim().slice(0, 48).toLowerCase(); }
 function hasAccOrCard(text) {
   if (OTP_RE.test(text || '')) return false;
+  if (NOACC_CREDIT_RE.test(text || '')) return true;
   if (accDigitsOf(text)) return true;
   const re = /(?:بطاقتك|بطاقتكم|البطاقة|بطاقة|card)(?:\s*(?:رقم|no\.?|number|ending(?:\s+(?:with|in))?))?\s*[:#]?\s*([0-9Xx#*•]*\d[0-9Xx#*•]*)(?![.,]\d)/gi;
   const s = (text || '').replace(/\s+/g, ' ');
@@ -594,7 +598,7 @@ const PALETTE = [
   { color: '#5A4B38', bg: '#EEE8E0', label: 'بني' }, { color: '#4F5B56', bg: '#E8ECEA', label: 'رمادي' }
 ];
 const CAT_ICONS = ['cart', 'bowl', 'fuel', 'shield', 'bolt', 'bag', 'heart', 'car', 'users', 'home', 'gift', 'book', 'phone', 'game', 'card', 'dots'];
-const DATA_KEYS = ['profile', 'ledger', 'accounts', 'txns', 'pending', 'income', 'fixed', 'installments', 'learned', 'budgets', 'goals', 'cats', 'cycle', 'cycleStart', 'cycleStartLabel', 'cycleSalary', 'cycles', 'trip', 'lastTrip', 'shares', 'lang', 'notif', 'security', 'chat', 'perms', 'theme', 'mode', 'seasons', 'subsIgnored', 'subs', 'moves', 'reports', 'trips', 'demoIncome', 'ignoredAccs'];
+const DATA_KEYS = ['profile', 'ledger', 'tplAcc', 'accounts', 'txns', 'pending', 'income', 'fixed', 'installments', 'learned', 'budgets', 'goals', 'cats', 'cycle', 'cycleStart', 'cycleStartLabel', 'cycleSalary', 'cycles', 'trip', 'lastTrip', 'shares', 'lang', 'notif', 'security', 'chat', 'perms', 'theme', 'mode', 'seasons', 'subsIgnored', 'subs', 'moves', 'reports', 'trips', 'demoIncome', 'ignoredAccs'];
 const THEMES = [
   { k: 'green', label: 'أخضر', color: '#1F5E4F' }, { k: 'blue', label: 'أزرق', color: '#24497A' },
   { k: 'purple', label: 'بنفسجي', color: '#4E3F86' }, { k: 'maroon', label: 'عنابي', color: '#7A2E3B' },
@@ -667,8 +671,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.0.6';
-const APP_BUILD = '47';
+const APP_VERSION = '2.0.7';
+const APP_BUILD = '48';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -684,7 +688,7 @@ function makeInitialState() {
     cycle: 1, cycleStart: new Date(now0.getFullYear(), now0.getMonth(), 1).getTime(), cycleStartLabel: '1 ' + AR_M[now0.getMonth()], cycleSalary: false, cycles: [],
     chat: [{ role: 'assistant', text: 'هلا، أنا مستشارك المالي.\nأتابع أرصدتك ومصاريفك وأقساطك، وأنبهك من نفسي إذا شفت شي يضر ميزانيتك.\nاسألني أي شي: أرتب لك ميزانية، أو أسوي لك خطة للتخلص من الديون، أو أوريك وين تقدر توفر.' }],
     chatInput: '', chatBusy: false, unread: 0, nudge: '', expanded: null, savingsOffer: null, aiReady: false,
-    heads: null, shadeOpen: false, advNotes: [], budgets: {}, ledger: {}, goals: [], gf: null, gAmt: '', goalAsk: null, goalLogAsk: null,
+    heads: null, shadeOpen: false, advNotes: [], budgets: {}, ledger: {}, tplAcc: {}, goals: [], gf: null, gAmt: '', goalAsk: null, goalLogAsk: null,
     profile: { name: '', email: '' }, pf: { name: '', email: '' }, lang: 'ar',
     cats: DEFAULT_CATS.map((c) => Object.assign({}, c)),
     notif: { sms: true, advisor: true, inst: true },
@@ -1009,6 +1013,15 @@ class Component extends DCLogic {
     this.setState({ accounts: st.accounts.map((x) => (x.id === a.id ? Object.assign({}, x, { balance: nb, adjLog: log, balTs: Date.now() }) : x)), modal: null, adjAmt: '' });
     this.say('تعدّل الرصيد من ' + fmt(old) + ' إلى ' + fmt(nb) + ' ⃄');
   }
+  // تحديد حساب رسالة ما فيها رقم حساب، وتذكّره لنفس شكل الرسالة
+  setPendAcc(pid, accId) {
+    const st = this.state, p = st.pending.find((x) => x.id === pid), a = st.accounts.find((x) => x.id === accId);
+    if (!p || !a) return;
+    const tplAcc = Object.assign({}, st.tplAcc || {}); if (p.tpl) tplAcc[p.tpl] = a.id;
+    this.setState({ tplAcc, pending: st.pending.map((x) => (x.id === pid ? Object.assign({}, x, { last4: a.last4, bank: a.bank }) : x)),
+      accounts: p.balance != null ? this.balUpdated(st.accounts, a.last4, p.balance, p.arrTs || p.ts) : st.accounts });
+    this.say('تمام، ' + accLabel(a) + (p.balance != null ? '. تحدّث رصيده إلى ' + fmt(p.balance) + ' ⃄' : '') + '. وأتذكره للرسائل الجاية');
+  }
   // ===== مبلغ وصل حسابك وهو مو لك =====
   accOfPend(p) { return p && p.last4 ? this.state.accounts.find((a) => a.type !== 'cash' && accMatch(a, p.last4)) || null : null; }
   heldFor(p) {
@@ -1301,6 +1314,9 @@ class Component extends DCLogic {
     if (!p || !p.ok) return;
     if (!p.ts) p.ts = Date.now();
     const arr = Date.now();
+    // رسالة ما فيها رقم حساب: إذا حددت حسابها قبل، نعرفه من شكل الرسالة
+    const tpl = !p.last4 ? tplKey(st.smsText) : null;
+    if (tpl && (st.tplAcc || {})[tpl]) { const ta = st.accounts.find((x) => x.id === st.tplAcc[tpl]); if (ta) { p.last4 = ta.last4; p.bank = ta.bank; } }
     if (p.accDigits && !p.accId) {
       if (ignoredHit(st.ignoredAccs, p.accDigits)) { this.setState({ smsText: '' }); return; }
       const key = p.newKey;
@@ -1326,6 +1342,11 @@ class Component extends DCLogic {
     const id = this.newId();
     let item = toPending(p, id);
     item.arrTs = arr;
+    if (tpl) {
+      item.tpl = tpl;
+      // اخترت قبل إن هالرسالة دخل إضافي مو راتبك الأساسي: نعرضها إيداع عادي
+      if (item.kind === 'salary' && (st.tplAcc || {})[tpl + '#kind'] === 'credit') item.kind = 'credit';
+    }
     const pending = st.pending.slice();
     const sal = st.income.find((x) => !x.once && /راتب/.test(x.name));
     if (item.kind === 'credit' && sal && Math.abs(p.amount - sal.amount) <= sal.amount * 0.1) item.kind = 'salary';
@@ -1485,6 +1506,7 @@ class Component extends DCLogic {
     const st = this.state;
     const p = st.pending.find((x) => x.id === pid);
     if (!p) return;
+    if (p.tpl && p.kind === 'salary') this.setState({ tplAcc: Object.assign({}, st.tplAcc || {}, { [p.tpl + '#kind']: 'credit' }) });
     this.setState({ pending: st.pending.filter((x) => x.id !== pid), income: st.income.concat([{ id: this.newId(), name: 'إيداع في ••' + (p.last4 || ''), amount: p.amount, once: true, ts: Date.now(), dateShort: p.dateShort || todayLabels().dateShort }]), accounts: this.balUpdated(st.accounts, p.last4, p.balance, p.arrTs || p.ts) });
     this.say('انضاف كدخل');
   }
@@ -3486,7 +3508,7 @@ class Component extends DCLogic {
       monthLabel: AR_M[now.getMonth()] + ' ' + now.getFullYear(),
       totalStr: fmt(allSpent), fixedStr: fmt(instPaid), incomeStr: incomeSum > 0 ? fmt(incomeSum) : '—',
       remainStr: incomeSum > 0 ? fmt(incomeSum - allSpent) : '—', noIncome: incomeSum <= 0, spentW: spentW.toFixed(1),
-      hasPending: st.pending.length > 0, pendingCount: String(st.pending.length), pendingView: pendingView.map((v, i) => { const p = st.pending[i]; return p && p.newSender ? Object.assign({}, v, { question: '⚠️ أول رسالة توصلني من "' + p.sender + '". تأكد إنها من البنك قبل لا توافق. ' + v.question, bd: '#E0A458' }) : v; }),
+      hasPending: st.pending.length > 0, pendingCount: String(st.pending.length), pendingView: pendingView.map((v, i) => { const p = st.pending[i]; const nacc = st.accounts.filter((a) => a.type !== 'card' && a.type !== 'cash'); if (p && !p.last4 && p.tpl && (p.kind === 'credit' || p.kind === 'salary') && nacc.length) { v = Object.assign({}, v, { question: 'الرسالة ما فيها رقم الحساب. في أي حساب نزل؟ أحدّث رصيده وأتذكره للرسائل الجاية.' + (p.kind === 'salary' ? ' وإذا هذا مو راتبك الأساسي، اختر "لا، دخل لمرة واحدة".' : ''), actions: nacc.map((a) => ({ label: 'في ' + accLabel(a), fn: () => this.setPendAcc(p.id, a.id), cbg: 'var(--soft)', cfg: 'var(--accentText)' })).concat(v.actions || []) }); } return p && p.newSender ? Object.assign({}, v, { question: '⚠️ أول رسالة توصلني من "' + p.sender + '". تأكد إنها من البنك قبل لا توافق. ' + v.question, bd: '#E0A458' }) : v; }),
       recent: st.txns.filter((x) => !x.trip).slice(0, 8).map(rowOf), noTx: !st.txns.some((x) => !x.trip),
       tripOn, tripOff: !tripOn, tripDest: trip ? trip.dest : '', tripCur: trip ? trip.cur : '',
       tripSpentStr: fmt(tripSpent), tripLocalStr: Math.round(tripSpent / rate).toLocaleString('en-US'),
