@@ -671,8 +671,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.0.8';
-const APP_BUILD = '49';
+const APP_VERSION = '2.0.9';
+const APP_BUILD = '50';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -845,6 +845,30 @@ class Component extends DCLogic {
   instTx(x, amount, when, early) {
     const d = new Date(when);
     return { id: this.newId(), ts: when, amount, merchant: x.name, catId: 'inst', dateShort: d.getDate() + ' ' + AR_M[d.getMonth()], src: 'inst', instId: x.id, trip: false, cycle: this.state.cycle, fixedPaid: true, note: early ? 'تسديد قبل الموعد' : 'خصم تلقائي في تاريخ الاستحقاق' };
+  }
+  // كل حركات الحساب (سجل الرصيد + العمليات + التحويلات) من الأحدث، مع الرصيد بعد كل وحدة
+  accBalRows(a, all) {
+    const st = this.state, isCard = a.type === 'card';
+    if (!all) all = this.accTxOf(a);
+    const L = (st.ledger || {})[a.id] || [];
+    const refs = {}; L.forEach((e) => { if (e.ref != null) refs[e.ref] = true; });
+    const rows = L.map((e) => ({ k: 'l', e, ts: e.at || 0 }))
+      .concat(all.filter((t) => !refs[t.id]).map((t) => ({ k: 't', t, ts: t.ts || 0 })))
+      .concat((st.moves || []).filter((m) => (m.from === a.id || m.to === a.id) && !refs['m' + m.id]).map((m) => ({ k: 'm', m, ts: m.ts })))
+      .sort((x, y) => y.ts - x.ts);
+    let cur = a.balance || 0;
+    rows.forEach((r) => {
+      if (r.k === 'l') { r.bal = r.e.bal; cur = (r.e.bal || 0) - (r.e.delta || 0); return; }
+      const d = r.k === 'm' ? (r.m.from === a.id ? -1 : 1) * (isCard ? -1 : 1) * (r.m.amount || 0) : (isCard ? 1 : -1) * (r.t.amount || 0);
+      r.bal = cur; cur = Math.round((cur - d) * 1000) / 1000;
+    });
+    return rows;
+  }
+  // رصيد الحساب بعد كل عملية، حسب رقم العملية
+  accBalMap(a) {
+    const map = {};
+    this.accBalRows(a).forEach((r) => { if (r.k === 'l' && r.e.ref != null) map[r.e.ref] = r.e.bal; else if (r.k === 't') map[r.t.id] = r.bal; });
+    return map;
   }
   // سجل حركة الرصيد: مع كل تغير في رصيد حساب نحفظ السبب والرصيد بعده
   recordLedger(ps) {
@@ -2810,22 +2834,7 @@ class Component extends DCLogic {
       ],
       hasTx: all.length > 0, noTx: all.length === 0 && !(st.moves || []).some((m) => m.from === a.id || m.to === a.id) && !((st.ledger || {})[a.id] || []).length, txCount: all.length,
       emptyText: isCash ? 'ما فيه مصاريف كاش للحين. لما تسجل مصروف وتختار "دفعتها كاش" يطلع هنا.' : 'ما فيه عمليات مربوطة بهالحساب للحين. العمليات تنربط من رسائل البنك اللي فيها هالأرقام (' + (a.last4 || '—') + ').',
-      rows: (() => {
-        const L = (st.ledger || {})[a.id] || [];
-        const refs = {}; L.forEach((e) => { if (e.ref != null) refs[e.ref] = true; });
-        return L.map((e) => ({ k: 'l', e, ts: e.at || 0 }))
-          .concat(all.filter((t) => !refs[t.id]).map((t) => ({ k: 't', t, ts: t.ts || 0 })))
-          .concat((st.moves || []).filter((m) => (m.from === a.id || m.to === a.id) && !refs['m' + m.id]).map((m) => ({ k: 'm', m, ts: m.ts })));
-      })().sort((x, y) => y.ts - x.ts).map((r, i, arr) => {
-        // رصيد بعد كل عملية: من السجل إن وجد، وإلا نحسبه رجوعاً من الرصيد الحالي
-        if (i === 0) arr._cur = a.balance || 0;
-        let d = 0;
-        if (r.k === 'l') { r.bal = r.e.bal; arr._cur = (r.e.bal || 0) - (r.e.delta || 0); return r; }
-        if (r.k === 'm') d = (r.m.from === a.id ? -1 : 1) * (isCard ? -1 : 1) * (r.m.amount || 0);
-        else d = (isCard ? 1 : -1) * (r.t.amount || 0);
-        r.bal = arr._cur; arr._cur = Math.round((arr._cur - d) * 1000) / 1000;
-        return r;
-      }).slice(0, 10).map((r, i) => {
+      rows: this.accBalRows(a, all).slice(0, 10).map((r, i) => {
         if (r.k === 'l') {
           const e = r.e, t = e.ref != null ? st.txns.find((x) => x.id === e.ref) : null, pend = e.ref != null ? st.pending.find((x) => x.id === e.ref) : null;
           const c = t ? (catMap[t.catId] || catMap.other) : null, up = (isCard ? -e.delta : e.delta) > 0;
@@ -3356,7 +3365,11 @@ class Component extends DCLogic {
       catChips: [{ id: null, ar: 'كل الفئات' }].concat(CATS).map((c) => Object.assign(chip(txf.cat === c.id), { label: c.ar, pick: () => this.setState({ txFilter: Object.assign({}, this.state.txFilter, { cat: c.id }), budInput: c.id && this.state.budgets[c.id] ? String(this.state.budgets[c.id]) : '' }) })),
       hasAccChips: st.accounts.length > 0 && !txf.tripId,
       accChips: [{ k: null, label: 'كل الحسابات' }].concat(st.accounts.map((a) => ({ k: a.type === 'cash' ? 'cash' : a.last4, label: a.type === 'cash' ? 'نقد' : bankOf(a.bank).short + ' ••' + a.last4 }))).map((a) => Object.assign(chip(txf.acc === a.k), { label: a.label, pick: () => setF({ acc: a.k }) })),
-      rows: tl.slice(0, 80).map(rowOf), empty: tl.length === 0,
+      rows: (() => {
+        const fa = txf.acc ? st.accounts.find((x) => (txf.acc === 'cash' ? x.type === 'cash' : x.last4 === txf.acc)) : null;
+        const bm = fa ? this.accBalMap(fa) : null;
+        return tl.slice(0, 80).map((x, i) => Object.assign(rowOf(x, i), { hasBal: !!bm && bm[x.id] != null, bal: bm && bm[x.id] != null ? fmt(bm[x.id]) : '' }));
+      })(), empty: tl.length === 0,
       emptyText: q ? 'ما لقيت شي بهالكلمة… جرّب كلمة ثانية' : (fc ? 'ما فيه عمليات في هالفئة للحين' : 'ما فيه عمليات للحين')
     };
     // تقدر تصرف اليوم
