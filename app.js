@@ -671,8 +671,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.0.7';
-const APP_BUILD = '48';
+const APP_VERSION = '2.0.8';
+const APP_BUILD = '49';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -2816,7 +2816,16 @@ class Component extends DCLogic {
         return L.map((e) => ({ k: 'l', e, ts: e.at || 0 }))
           .concat(all.filter((t) => !refs[t.id]).map((t) => ({ k: 't', t, ts: t.ts || 0 })))
           .concat((st.moves || []).filter((m) => (m.from === a.id || m.to === a.id) && !refs['m' + m.id]).map((m) => ({ k: 'm', m, ts: m.ts })));
-      })().sort((x, y) => y.ts - x.ts).slice(0, 10).map((r, i) => {
+      })().sort((x, y) => y.ts - x.ts).map((r, i, arr) => {
+        // رصيد بعد كل عملية: من السجل إن وجد، وإلا نحسبه رجوعاً من الرصيد الحالي
+        if (i === 0) arr._cur = a.balance || 0;
+        let d = 0;
+        if (r.k === 'l') { r.bal = r.e.bal; arr._cur = (r.e.bal || 0) - (r.e.delta || 0); return r; }
+        if (r.k === 'm') d = (r.m.from === a.id ? -1 : 1) * (isCard ? -1 : 1) * (r.m.amount || 0);
+        else d = (isCard ? 1 : -1) * (r.t.amount || 0);
+        r.bal = arr._cur; arr._cur = Math.round((arr._cur - d) * 1000) / 1000;
+        return r;
+      }).slice(0, 10).map((r, i) => {
         if (r.k === 'l') {
           const e = r.e, t = e.ref != null ? st.txns.find((x) => x.id === e.ref) : null, pend = e.ref != null ? st.pending.find((x) => x.id === e.ref) : null;
           const c = t ? (catMap[t.catId] || catMap.other) : null, up = (isCard ? -e.delta : e.delta) > 0;
@@ -2826,8 +2835,8 @@ class Component extends DCLogic {
             amt: (up ? '+' : '-') + fmt(Math.abs(e.delta)), amtC: up ? '#23624D' : 'var(--ink)', date: e.date || '', hasBal: true, bal: fmt(e.bal), delay: i * 40,
             open: () => { if (t) this.openTx(t.id); else if (mv) this.setState({ modal: { type: 'move', id: mv.id } }); } };
         }
-        if (r.k === 'm') { const m = r.m, out = m.from === a.id, o = st.accounts.find((x) => x.id === (out ? m.to : m.from)); return { merchant: (out ? 'تحويل إلى ' : 'تحويل من ') + (o ? accLabel(o) : 'حساب محذوف'), ar: m.note || 'تحويل بين حساباتك', color: '#2D4A6B', bg: '#E3E9F3', path: ICONS.repeat, amt: (out ? '-' : '+') + fmt(m.amount), amtC: out ? 'var(--ink)' : '#23624D', date: m.dateShort || '', hasBal: false, bal: '', delay: i * 40, open: () => this.setState({ modal: { type: 'move', id: m.id } }) }; }
-        const t = r.t, c = catMap[t.catId] || catMap.other; return { merchant: t.merchant, ar: c.ar + (t.trip ? ' · رحلة' : ''), color: c.color, bg: c.bg, path: ICONS[c.ic], amt: '-' + fmt(t.amount), amtC: 'var(--ink)', date: t.dateShort || '', hasBal: false, bal: '', delay: i * 40, open: () => this.openTx(t.id) }; }),
+        if (r.k === 'm') { const m = r.m, out = m.from === a.id, o = st.accounts.find((x) => x.id === (out ? m.to : m.from)); return { merchant: (out ? 'تحويل إلى ' : 'تحويل من ') + (o ? accLabel(o) : 'حساب محذوف'), ar: m.note || 'تحويل بين حساباتك', color: '#2D4A6B', bg: '#E3E9F3', path: ICONS.repeat, amt: (out ? '-' : '+') + fmt(m.amount), amtC: out ? 'var(--ink)' : '#23624D', date: m.dateShort || '', hasBal: r.bal != null, bal: r.bal != null ? fmt(r.bal) : '', delay: i * 40, open: () => this.setState({ modal: { type: 'move', id: m.id } }) }; }
+        const t = r.t, c = catMap[t.catId] || catMap.other; return { merchant: t.merchant, ar: c.ar + (t.trip ? ' · رحلة' : ''), color: c.color, bg: c.bg, path: ICONS[c.ic], amt: '-' + fmt(t.amount), amtC: 'var(--ink)', date: t.dateShort || '', hasBal: r.bal != null, bal: r.bal != null ? fmt(r.bal) : '', delay: i * 40, open: () => this.openTx(t.id) }; }),
       hasLedger: ((st.ledger || {})[a.id] || []).length > 0,
       allTx: () => this.setState({ screen: 'txlist', txBack: 'account', txFilter: { q: '', cat: null, acc: isCash ? 'cash' : a.last4, period: 'all' }, budInput: '' }),
       hasCats: catKeys.length > 0,
