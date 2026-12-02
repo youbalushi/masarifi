@@ -671,8 +671,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.1.0';
-const APP_BUILD = '51';
+const APP_VERSION = '2.1.1';
+const APP_BUILD = '52';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -2913,7 +2913,7 @@ class Component extends DCLogic {
 
     const txView = (t, i) => {
       const c = catMap[t.catId] || catMap.other;
-      return { merchant: t.merchant, ar: c.ar, color: c.color, bg: c.bg, path: ICONS[c.ic], amt: fmt(t.amount), srcLabel: SRC[t.src], date: t.dateShort || '', trip: !!t.trip, delay: i * 45 };
+      return { merchant: t.merchant, ar: c.ar, color: c.color, bg: c.bg, path: ICONS[c.ic], amt: fmt(t.amount), amtC: 'var(--ink)', srcLabel: SRC[t.src], date: t.dateShort || '', trip: !!t.trip, delay: i * 45 };
     };
     const chipsFor = (selId, pick) => CATS.map((c) => {
       const sel = selId === c.id;
@@ -3568,7 +3568,14 @@ class Component extends DCLogic {
       totalStr: fmt(allSpent), fixedStr: fmt(instPaid), incomeStr: incomeSum > 0 ? fmt(incomeSum) : '—',
       remainStr: incomeSum > 0 ? fmt(incomeSum - allSpent) : '—', noIncome: incomeSum <= 0, spentW: spentW.toFixed(1),
       hasPending: st.pending.length > 0, pendingCount: String(st.pending.length), pendingView: pendingView.map((v, i) => { const p = st.pending[i]; const nacc = st.accounts.filter((a) => a.type !== 'card' && a.type !== 'cash'); if (p && !p.last4 && p.tpl && (p.kind === 'credit' || p.kind === 'salary') && nacc.length) { v = Object.assign({}, v, { question: 'الرسالة ما فيها رقم الحساب. في أي حساب نزل؟ أحدّث رصيده وأتذكره للرسائل الجاية.' + (p.kind === 'salary' ? ' وإذا هذا مو راتبك الأساسي، اختر "لا، دخل لمرة واحدة".' : ''), actions: nacc.map((a) => ({ label: 'في ' + accLabel(a), fn: () => this.setPendAcc(p.id, a.id), cbg: 'var(--soft)', cfg: 'var(--accentText)' })).concat(v.actions || []) }); } return p && p.newSender ? Object.assign({}, v, { question: '⚠️ أول رسالة توصلني من "' + p.sender + '". تأكد إنها من البنك قبل لا توافق. ' + v.question, bd: '#E0A458' }) : v; }),
-      recent: st.txns.filter((x) => !x.trip).slice(0, 8).map(rowOf), noTx: !st.txns.some((x) => !x.trip),
+      recent: st.txns.filter((x) => !x.trip).slice(0, 8).map((t) => ({ k: 't', t, ts: t.ts || 0 }))
+        .concat(st.income.map((x) => ({ k: 'i', x, ts: x.salary || (!x.once && !x.ts) ? (st.cycleStart || 0) : (x.ts || 0) })))
+        .sort((a, b) => b.ts - a.ts).slice(0, 8).map((r, i) => {
+          if (r.k === 't') return rowOf(r.t, i);
+          const x = r.x, acc = x.accId ? st.accounts.find((a) => a.id === x.accId) : null, d = new Date(r.ts || Date.now());
+          return { merchant: x.name, ar: x.salary ? 'راتب' : 'دخل', srcLabel: acc ? accLabel(acc) : (x.salary ? 'يبدأ منه الشهر' : (x.once ? 'يدوي' : 'يتكرر كل شهر')), extra: '', color: '#23624D', bg: '#E3F0EA', path: ICONS.piggy,
+            amt: '+' + fmt(x.amount), amtC: '#23624D', date: x.dateShort || (d.getDate() + ' ' + AR_M[d.getMonth()]), trip: false, delay: i * 45, open: () => this.setState({ screen: 'add', addKind: 'inc' }) };
+        }), noTx: !st.txns.some((x) => !x.trip) && !st.income.length,
       tripOn, tripOff: !tripOn, tripDest: trip ? trip.dest : '', tripCur: trip ? trip.cur : '',
       tripSpentStr: fmt(tripSpent), tripLocalStr: Math.round(tripSpent / rate).toLocaleString('en-US'),
       tripHasBudget: !!(trip && trip.budget), tripPct: trip && trip.budget ? Math.min(100, tripSpent / trip.budget * 100).toFixed(1) : '0',
