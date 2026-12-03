@@ -671,8 +671,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.1.1';
-const APP_BUILD = '52';
+const APP_VERSION = '2.1.2';
+const APP_BUILD = '53';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -1367,6 +1367,11 @@ class Component extends DCLogic {
     // رسالة ما فيها رقم حساب: إذا حددت حسابها قبل، نعرفه من شكل الرسالة
     const tpl = !p.last4 ? tplKey(st.smsText) : null;
     if (tpl && (st.tplAcc || {})[tpl]) { const ta = st.accounts.find((x) => x.id === st.tplAcc[tpl]); if (ta) { p.last4 = ta.last4; p.bank = ta.bank; } }
+    // تحويل من حساب متجاهل أو مو مسجل إلى حساب مسجل عندك: ينحسب إيداع في حسابك
+    if (p.toAcc && p.accDigits && !p.accId) {
+      const tad0 = accDigitsOf('your A/C ' + p.toAcc.raw), ta0 = tad0 ? accOfMsg(st.accounts, tad0) : null;
+      if (ta0) Object.assign(p, { accDigits: null, accId: ta0.id, last4: ta0.last4, bank: ta0.bank || p.bank, toAcc: null, kind: 'credit', isSalary: false, catId: null, note: '', fromLearned: false, merchant: 'تحويل من حساب ••' + (p.newKey || ''), balance: null });
+    }
     if (p.accDigits && !p.accId) {
       if (ignoredHit(st.ignoredAccs, p.accDigits)) { this.setState({ smsText: '' }); return; }
       const key = p.newKey;
