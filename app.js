@@ -671,8 +671,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.1.3';
-const APP_BUILD = '54';
+const APP_VERSION = '2.1.4';
+const APP_BUILD = '55';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -783,6 +783,14 @@ class Component extends DCLogic {
   }
   addAccount() {
     const ob = this.state.ob;
+    if (ob.type === 'cash') {
+      const ex = this.state.accounts.find((a) => a.type === 'cash');
+      if (ex) { this.say('عندك محفظة نقد من قبل. افتحها وعدّل رصيدها'); return; }
+      const bal = Math.round((parseFloat(ob.bal) || 0) * 1000) / 1000;
+      this.setState({ accounts: this.state.accounts.concat([{ id: this.newId(), bank: 'محفظة النقد', type: 'cash', last4: '', balance: bal, watch: true }]), ob: { bank: '', type: 'acc', last4: '', bal: '' }, showAccForm: false });
+      this.say('انضافت محفظة النقد وفيها ' + fmt(bal) + ' ⃄. المصاريف اللي تختار لها "كاش" بتنقص منها');
+      return;
+    }
     if (!String(ob.bank || '').trim()) { this.say('اكتب اسم البنك أول'); return; }
     const l4 = (ob.last4 || '').replace(/[^0-9]/g, '');
     if (l4.length !== 4) { this.say('اكتب ٤ أرقام من الحساب أو البطاقة (أول ٤ أو آخر ٤)'); return; }
@@ -3155,8 +3163,8 @@ class Component extends DCLogic {
       const b = bankOf(a.bank);
       const isCard = a.type === 'card';
       return {
-        bank: a.name || b.ar, initial: b.initial, color: b.color, bg: b.bg,
-        sub: (a.name ? b.ar + ' · ' : '') + (isCard ? 'بطاقة ائتمان' : (a.type === 'savings' ? 'حساب ادخار' : 'حساب جاري')) + ' •••• ' + a.last4 + (a.watch ? '' : ' · القراءة متوقفة'),
+        bank: a.type === 'cash' ? 'محفظة النقد' : a.name || b.ar, initial: a.type === 'cash' ? 'ن' : b.initial, color: a.type === 'cash' ? '#23624D' : b.color, bg: a.type === 'cash' ? '#E3F0EA' : b.bg, notCash: a.type !== 'cash',
+        sub: a.type === 'cash' ? 'الكاش اللي معك' : (a.name ? b.ar + ' · ' : '') + (isCard ? 'بطاقة ائتمان' : (a.type === 'savings' ? 'حساب ادخار' : 'حساب جاري')) + ' •••• ' + a.last4 + (a.watch ? '' : ' · القراءة متوقفة'),
         short: (isCard ? 'مستحق · ' : '') + '•••• ' + a.last4,
         bal: (isCard && a.balance > 0 ? '-' : '') + fmt(availOf(a)), balLabel: isCard ? 'مستحق' : 'رصيد', delay: i * 60,
         open: () => this.openAccount(a.id),
@@ -3172,7 +3180,7 @@ class Component extends DCLogic {
       const sel = st.ob.bank === b.id;
       return { ar: b.ar, cbg: sel ? b.bg : 'var(--surface)', cfg: sel ? b.color : 'var(--ink2)', cbd: sel ? b.color : 'var(--line)', pick: () => this.setState({ ob: Object.assign({}, this.state.ob, { bank: b.id }) }) };
     });
-    const typeChips = [{ k: 'acc', ar: 'حساب جاري' }, { k: 'savings', ar: 'حساب ادخار' }, { k: 'card', ar: 'بطاقة ائتمان' }].map((t) => {
+    const typeChips = [{ k: 'acc', ar: 'حساب جاري' }, { k: 'savings', ar: 'حساب ادخار' }, { k: 'card', ar: 'بطاقة ائتمان' }, { k: 'cash', ar: 'محفظة نقد' }].map((t) => {
       const sel = st.ob.type === t.k;
       return { ar: t.ar, cbg: sel ? 'var(--soft)' : 'var(--surface)', cfg: sel ? 'var(--accentText)' : 'var(--ink2)', cbd: sel ? 'var(--accent)' : 'var(--line)', pick: () => this.setState({ ob: Object.assign({}, this.state.ob, { type: t.k }) }) };
     });
@@ -3658,7 +3666,7 @@ class Component extends DCLogic {
       showNav: st.screen !== 'onboard', scrollBottom: st.screen === 'onboard' ? '0px' : (st.screen === 'advisor' ? '152px' : '84px'),
       accView, hasAccounts: nAcc > 0, noAccounts: nAcc === 0, balTotal: fmt(netBal), accCountLabel,
       accFormTitle: nAcc ? 'إضافة حساب آخر' : 'أضف أول حساب', accAddLabel: nAcc ? '+ إضافة حساب آخر' : '+ أضف الحساب', accOpenLabel: nAcc ? '+ إضافة حساب آخر' : '+ أضف حساب أو بطاقة',
-      bankChips, typeChips, ob: st.ob, obBalLabel: st.ob.type === 'card' ? 'المبلغ المستحق' : 'الرصيد الحالي',
+      bankChips, typeChips, ob: st.ob, obNotCash: st.ob.type !== 'cash', obCols: st.ob.type === 'cash' ? 1 : 2, obIsCash: st.ob.type === 'cash', obBalLabel: st.ob.type === 'cash' ? 'كم معك كاش الحين؟' : st.ob.type === 'card' ? 'المبلغ المستحق' : 'الرصيد الحالي',
       onObLast4: (e) => this.setState({ ob: Object.assign({}, this.state.ob, { last4: e.target.value.replace(/[^0-9]/g, '').slice(0, 4) }) }),
       onObBal: (e) => this.setState({ ob: Object.assign({}, this.state.ob, { bal: e.target.value.replace(/[^0-9.]/g, '') }) }),
       addAccount: () => this.addAccount(), addAccFromSms: () => this.addAccFromSms(),
