@@ -221,6 +221,7 @@ const BANKS = [
   { id: 'other', ar: 'بنك آخر', short: 'آخر', initial: '؟', color: '#4F5B56', bg: '#E8ECEA' }
 ];
 function bankOf(id) {
+  if (id === 'محفظة النقد') id = 'المحفظة';
   const b = BANKS.find((x) => x.id === id);
   if (b) return b;
   const name = String(id || '').trim() || 'حساب';
@@ -263,7 +264,7 @@ function goalHeldSync(accounts, g, gone) {
 }
 function heldOf(a) { return (a && a.held || []).reduce((s, h) => s + (Number(h.amount) || 0), 0); }
 function availOf(a) { return a.type === 'card' ? a.balance : Math.round((a.balance - heldOf(a)) * 1000) / 1000; }
-function accLabel(a) { return a.type === 'cash' ? 'محفظة النقد' : (a.name || bankOf(a.bank).ar) + (a.last4 ? ' •••• ' + a.last4 : ''); }
+function accLabel(a) { return a.type === 'cash' ? 'المحفظة' : (a.name || bankOf(a.bank).ar) + (a.last4 ? ' •••• ' + a.last4 : ''); }
 function instNm(n) { n = String(n || ''); return /^قسط/.test(n) ? n : 'قسط ' + n; }
 function dueLabel(ts) { const d = new Date(ts); return d.getDate() + ' ' + AR_M[d.getMonth()]; }
 function isoOf(ts) { const d = new Date(ts); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
@@ -671,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.1.4';
-const APP_BUILD = '55';
+const APP_VERSION = '2.1.5';
+const APP_BUILD = '56';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -785,10 +786,10 @@ class Component extends DCLogic {
     const ob = this.state.ob;
     if (ob.type === 'cash') {
       const ex = this.state.accounts.find((a) => a.type === 'cash');
-      if (ex) { this.say('عندك محفظة نقد من قبل. افتحها وعدّل رصيدها'); return; }
+      if (ex) { this.say('عندك المحفظة من قبل. افتحها وعدّل رصيدها'); return; }
       const bal = Math.round((parseFloat(ob.bal) || 0) * 1000) / 1000;
-      this.setState({ accounts: this.state.accounts.concat([{ id: this.newId(), bank: 'محفظة النقد', type: 'cash', last4: '', balance: bal, watch: true }]), ob: { bank: '', type: 'acc', last4: '', bal: '' }, showAccForm: false });
-      this.say('انضافت محفظة النقد وفيها ' + fmt(bal) + ' ⃄. المصاريف اللي تختار لها "كاش" بتنقص منها');
+      this.setState({ accounts: this.state.accounts.concat([{ id: this.newId(), bank: 'المحفظة', type: 'cash', last4: '', balance: bal, watch: true }]), ob: { bank: '', type: 'acc', last4: '', bal: '' }, showAccForm: false });
+      this.say('انضافت المحفظة وفيها ' + fmt(bal) + ' ⃄. المصاريف اللي تختار لها "كاش" بتنقص منها');
       return;
     }
     if (!String(ob.bank || '').trim()) { this.say('اكتب اسم البنك أول'); return; }
@@ -1743,7 +1744,7 @@ class Component extends DCLogic {
       A.push({ label: 'أكّد', fn: () => this.instYes(p.id) });
       A.push({ label: 'لاحقاً', fn: () => this.dismiss(p.id, 'بذكّرك بعدين') });
     }
-    if (k === 'atm') { title = 'سحب من الصراف · ' + amt; body = 'أحطها في محفظة النقد؟'; A.push({ label: 'للنقد', fn: () => this.cashIn(p.id) }); A.push({ label: 'صرفتها', fn: () => this.openApp(p.id) }); }
+    if (k === 'atm') { title = 'سحب من الصراف · ' + amt; body = 'أحطها في المحفظة؟'; A.push({ label: 'للنقد', fn: () => this.cashIn(p.id) }); A.push({ label: 'صرفتها', fn: () => this.openApp(p.id) }); }
     else if (k === 'refund') { title = 'مرتجع · +' + amt; body = 'من ' + p.merchant + (p.refundOf ? '. أنقصه من العملية الأصلية؟' : ''); if (p.refundOf) A.push({ label: 'اربطه', fn: () => this.linkRefund(p.id) }); A.push({ label: 'دخل', fn: () => this.creditOnce(p.id) }); }
     if (k === 'newacc') { title = 'حساب غير مسجل · •••• ' + p.accKey; body = 'وصلت رسالة من حساب مو مسجل' + (p.bank ? ' في ' + bankOf(p.bank).ar : '') + '. تضيفه؟'; A.push({ label: 'أضف الحساب', fn: () => this.newAccYes(p.id) }); A.push({ label: 'تجاهله دايماً', fn: () => this.newAccNo(p.id) }); }
     if (p.dupKind) { A.length = 0; title = 'شكلها مكررة · ' + amt; body = p.dupKind === 'receipt' ? 'نفس الفاتورة اللي صورتها؟' : 'نفس الرسالة وصلت مرتين'; A.push({ label: 'نفسها', fn: () => this.confirmDup(p.id) }); A.push({ label: 'لا', fn: () => this.notDup(p.id) }); }
@@ -2374,7 +2375,7 @@ class Component extends DCLogic {
   withCash(accounts, delta) {
     let found = false;
     const out = accounts.map((a) => { if (a.type === 'cash') { found = true; return Object.assign({}, a, { balance: Math.round((a.balance + delta) * 1000) / 1000 }); } return a; });
-    if (!found) out.push({ id: this.newId(), bank: 'محفظة النقد', type: 'cash', last4: '', balance: Math.round(delta * 1000) / 1000, watch: true });
+    if (!found) out.push({ id: this.newId(), bank: 'المحفظة', type: 'cash', last4: '', balance: Math.round(delta * 1000) / 1000, watch: true });
     return out;
   }
   cashIn(pid) {
@@ -2382,7 +2383,7 @@ class Component extends DCLogic {
     const p = st.pending.find((x) => x.id === pid);
     if (!p) return;
     this.setState({ pending: st.pending.filter((x) => x.id !== pid), accounts: this.withCash(this.balUpdated(st.accounts, p.last4, p.balance, p.arrTs || p.ts), p.amount) });
-    this.say('حطيت ' + fmt(p.amount) + ' ⃄ في محفظة النقد');
+    this.say('حطيت ' + fmt(p.amount) + ' ⃄ في المحفظة');
   }
   atmAsExpense(pid) {
     this.setState({ pending: this.state.pending.map((x) => (x.id === pid ? Object.assign({}, x, { kind: 'unclear', merchant: 'سحب نقدي', note: 'تمام، وش اشتريت فيها؟' }) : x)) });
@@ -2848,7 +2849,7 @@ class Component extends DCLogic {
     if (!a) return { tiles: [], rows: [], cats: [], types: [], switches: [], form: {} };
     const b = bankOf(a.bank);
     const isCard = a.type === 'card', isCash = a.type === 'cash';
-    const typeAr = isCash ? 'محفظة النقد' : (isCard ? 'بطاقة ائتمان' : (a.type === 'savings' ? 'حساب ادخار' : 'حساب جاري'));
+    const typeAr = isCash ? 'المحفظة' : (isCard ? 'بطاقة ائتمان' : (a.type === 'savings' ? 'حساب ادخار' : 'حساب جاري'));
     const all = this.accTxOf(a).slice().sort((x, y) => (y.ts || 0) - (x.ts || 0));
     const cyc = all.filter((t) => t.cycle === st.cycle && !t.trip);
     const cycSum = cyc.reduce((s, t) => s + t.amount, 0);
@@ -3074,7 +3075,7 @@ class Component extends DCLogic {
       }
       if (k === 'atm') {
         title = 'سحب من الصراف'; sub = (p.last4 ? '••' + p.last4 + ' · ' : '') + d;
-        question = 'الفلوس طلعت من البنك لجيبك، فما أحسبها مصروف. أحطها في محفظة النقد؟'; path = ICONS.cash; tone = 'ok';
+        question = 'الفلوس طلعت من البنك لجيبك، فما أحسبها مصروف. أحطها في المحفظة؟'; path = ICONS.cash; tone = 'ok';
         A('نعم، للنقد', () => this.cashIn(p.id), true); A('لا، صرفتها على شي', () => this.atmAsExpense(p.id)); A('تجاهل', ign);
       } else if (k === 'refund') {
         title = 'مرتجع من ' + p.merchant; sub = d; path = ICONS.swap; tone = 'ok';
@@ -3163,7 +3164,7 @@ class Component extends DCLogic {
       const b = bankOf(a.bank);
       const isCard = a.type === 'card';
       return {
-        bank: a.type === 'cash' ? 'محفظة النقد' : a.name || b.ar, initial: a.type === 'cash' ? 'ن' : b.initial, color: a.type === 'cash' ? '#23624D' : b.color, bg: a.type === 'cash' ? '#E3F0EA' : b.bg, notCash: a.type !== 'cash',
+        bank: a.type === 'cash' ? 'المحفظة' : a.name || b.ar, initial: a.type === 'cash' ? 'ن' : b.initial, color: a.type === 'cash' ? '#23624D' : b.color, bg: a.type === 'cash' ? '#E3F0EA' : b.bg, notCash: a.type !== 'cash',
         sub: a.type === 'cash' ? 'الكاش اللي معك' : (a.name ? b.ar + ' · ' : '') + (isCard ? 'بطاقة ائتمان' : (a.type === 'savings' ? 'حساب ادخار' : 'حساب جاري')) + ' •••• ' + a.last4 + (a.watch ? '' : ' · القراءة متوقفة'),
         short: (isCard ? 'مستحق · ' : '') + '•••• ' + a.last4,
         bal: (isCard && a.balance > 0 ? '-' : '') + fmt(availOf(a)), balLabel: isCard ? 'مستحق' : 'رصيد', delay: i * 60,
@@ -3180,7 +3181,7 @@ class Component extends DCLogic {
       const sel = st.ob.bank === b.id;
       return { ar: b.ar, cbg: sel ? b.bg : 'var(--surface)', cfg: sel ? b.color : 'var(--ink2)', cbd: sel ? b.color : 'var(--line)', pick: () => this.setState({ ob: Object.assign({}, this.state.ob, { bank: b.id }) }) };
     });
-    const typeChips = [{ k: 'acc', ar: 'حساب جاري' }, { k: 'savings', ar: 'حساب ادخار' }, { k: 'card', ar: 'بطاقة ائتمان' }, { k: 'cash', ar: 'محفظة نقد' }].map((t) => {
+    const typeChips = [{ k: 'acc', ar: 'حساب جاري' }, { k: 'savings', ar: 'حساب ادخار' }, { k: 'card', ar: 'بطاقة ائتمان' }, { k: 'cash', ar: 'المحفظة' }].map((t) => {
       const sel = st.ob.type === t.k;
       return { ar: t.ar, cbg: sel ? 'var(--soft)' : 'var(--surface)', cfg: sel ? 'var(--accentText)' : 'var(--ink2)', cbd: sel ? 'var(--accent)' : 'var(--line)', pick: () => this.setState({ ob: Object.assign({}, this.state.ob, { type: t.k }) }) };
     });
@@ -3565,7 +3566,7 @@ class Component extends DCLogic {
     const payOpts = [{ id: null, label: 'بدون تحديد', dot: 'var(--off)' }, { id: 'cash', label: 'كاش', dot: '#2E8A6B' }].concat(st.accounts.filter((x) => x.type !== 'cash').map((x) => ({ id: x.id, label: (x.name || bankOf(x.bank).ar) + ' ••' + x.last4, dot: bankOf(x.bank).color })));
     const payFrom = payOpts.map((o) => { const on = (st.mPay || null) === o.id; return { label: o.label, dot: o.dot, cbg: on ? 'var(--soft)' : 'var(--surface)', cfg: on ? 'var(--accentText)' : 'var(--ink2)', cbd: on ? 'var(--accent)' : 'var(--line)', pick: () => this.setState({ mPay: o.id, mCash: o.id === 'cash' }) }; });
     const payAcc = st.mPay && st.mPay !== 'cash' ? st.accounts.find((x) => x.id === st.mPay) : null;
-    const payFromHint = st.mPay === 'cash' ? 'بينقص من محفظة النقد' : (payAcc ? 'بينربط بالحساب وينقص من رصيده. وإذا وصلت رسالة البنك بنفس المبلغ، بنبهك إنها نفس العملية' : 'ما بينربط بأي حساب');
+    const payFromHint = st.mPay === 'cash' ? 'بينقص من المحفظة' : (payAcc ? 'بينربط بالحساب وينقص من رصيده. وإذا وصلت رسالة البنك بنفس المبلغ، بنبهك إنها نفس العملية' : 'ما بينربط بأي حساب');
     return {
       payFrom, payFromHint,
       ignoredView, hasIgnored: ignoredView.length > 0, ignOpen: !!st.ignOpen, ignAria: st.ignOpen ? 'true' : 'false', ignRot: st.ignOpen ? '180deg' : '0deg', ignCount: String(ignoredView.length), toggleIgn: () => this.setState({ ignOpen: !this.state.ignOpen }),
@@ -3802,7 +3803,7 @@ class Component extends DCLogic {
       rep: repView, exportExcel: () => this.exportExcel(), exportPdf: () => this.say('تصدير PDF يشتغل في التطبيق المثبت على الجوال'),
       rMatch, linkReceipt: () => this.linkReceipt(),
       cashSw: sw(!!st.mCash), toggleCash: () => this.setState({ mCash: !this.state.mCash }),
-      cashSub: cashAcc ? 'تنقص من محفظة النقد · فيها ' + fmt(cashAcc.balance) + ' ⃄' : 'بسوي لك محفظة نقد وأنقص منها',
+      cashSub: cashAcc ? 'تنقص من المحفظة · فيها ' + fmt(cashAcc.balance) + ' ⃄' : 'بسوي لك المحفظة وأنقص منها',
       receiptSaveLabel: rMatch.has ? 'لا، سجّلها جديدة' : 'سجّل المصروف',
       themeCls: themeCls,
       asGuest: () => this.setState({ profile: { name: '', email: '', guest: true }, obStep: 2 }),
