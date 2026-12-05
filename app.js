@@ -599,7 +599,7 @@ const PALETTE = [
   { color: '#5A4B38', bg: '#EEE8E0', label: 'بني' }, { color: '#4F5B56', bg: '#E8ECEA', label: 'رمادي' }
 ];
 const CAT_ICONS = ['cart', 'bowl', 'fuel', 'shield', 'bolt', 'bag', 'heart', 'car', 'users', 'home', 'gift', 'book', 'phone', 'game', 'card', 'dots'];
-const DATA_KEYS = ['profile', 'ledger', 'tplAcc', 'accounts', 'txns', 'pending', 'income', 'fixed', 'installments', 'learned', 'budgets', 'goals', 'cats', 'cycle', 'cycleStart', 'cycleStartLabel', 'cycleSalary', 'cycles', 'trip', 'lastTrip', 'shares', 'lang', 'notif', 'security', 'chat', 'perms', 'theme', 'mode', 'seasons', 'subsIgnored', 'subs', 'moves', 'reports', 'trips', 'demoIncome', 'ignoredAccs'];
+const DATA_KEYS = ['profile', 'loans', 'ledger', 'tplAcc', 'accounts', 'txns', 'pending', 'income', 'fixed', 'installments', 'learned', 'budgets', 'goals', 'cats', 'cycle', 'cycleStart', 'cycleStartLabel', 'cycleSalary', 'cycles', 'trip', 'lastTrip', 'shares', 'lang', 'notif', 'security', 'chat', 'perms', 'theme', 'mode', 'seasons', 'subsIgnored', 'subs', 'moves', 'reports', 'trips', 'demoIncome', 'ignoredAccs'];
 const THEMES = [
   { k: 'green', label: 'أخضر', color: '#1F5E4F' }, { k: 'blue', label: 'أزرق', color: '#24497A' },
   { k: 'purple', label: 'بنفسجي', color: '#4E3F86' }, { k: 'maroon', label: 'عنابي', color: '#7A2E3B' },
@@ -672,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.1.6';
-const APP_BUILD = '57';
+const APP_VERSION = '2.2.0';
+const APP_BUILD = '58';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -689,7 +689,7 @@ function makeInitialState() {
     cycle: 1, cycleStart: new Date(now0.getFullYear(), now0.getMonth(), 1).getTime(), cycleStartLabel: '1 ' + AR_M[now0.getMonth()], cycleSalary: false, cycles: [],
     chat: [{ role: 'assistant', text: 'هلا، أنا مستشارك المالي.\nأتابع أرصدتك ومصاريفك وأقساطك، وأنبهك من نفسي إذا شفت شي يضر ميزانيتك.\nاسألني أي شي: أرتب لك ميزانية، أو أسوي لك خطة للتخلص من الديون، أو أوريك وين تقدر توفر.' }],
     chatInput: '', chatBusy: false, unread: 0, nudge: '', expanded: null, savingsOffer: null, aiReady: false,
-    heads: null, shadeOpen: false, advNotes: [], budgets: {}, ledger: {}, tplAcc: {}, goals: [], gf: null, gAmt: '', goalAsk: null, goalLogAsk: null,
+    heads: null, shadeOpen: false, advNotes: [], budgets: {}, ledger: {}, tplAcc: {}, loans: [], lf: { name: '', amount: '', loanId: null }, goals: [], gf: null, gAmt: '', goalAsk: null, goalLogAsk: null,
     profile: { name: '', email: '' }, pf: { name: '', email: '' }, lang: 'ar',
     cats: DEFAULT_CATS.map((c) => Object.assign({}, c)),
     notif: { sms: true, advisor: true, inst: true },
@@ -1242,6 +1242,72 @@ class Component extends DCLogic {
     });
     if (done.length) this.say(done.length === 1 ? 'انحجز قسط هدف ' + done[0] + ' في موعده' : 'انحجزت ' + done.length + ' أقساط لأهدافك');
     else if (short.length) this.say('ما قدرت أحجز لهدف ' + short[0] + '، الرصيد المتاح ما يكفي');
+  }
+  // السلف: مبالغ عطيتها لناس (out) أو استلفتها منهم (in)
+  openLoan(mode, pid, loanId) {
+    const st = this.state, p = pid != null ? st.pending.find((x) => x.id === pid) : null;
+    const dir = mode === 'give' || mode === 'getback' ? 'out' : 'in';
+    const open = (st.loans || []).filter((l) => l.dir === dir && !l.doneAt);
+    let amt = p ? p.amount : '';
+    if (loanId != null && !p) { const l = open.find((x) => x.id === loanId); if (l) amt = Math.round((l.amount - (l.back || 0)) * 1000) / 1000; }
+    this.setState({ modal: { type: 'loan', mode, pid: p ? p.id : null }, lf: { name: '', amount: amt === '' ? '' : String(amt), loanId: loanId != null ? loanId : (open.length === 1 && (mode === 'getback' || mode === 'payback') ? open[0].id : null) } });
+  }
+  saveLoan() {
+    const st = this.state, m = st.modal || {}, lf = st.lf || {}, a = Math.round((parseFloat(lf.amount) || 0) * 1000) / 1000;
+    if (!(a > 0)) { this.say('اكتب المبلغ'); return; }
+    const dir = m.mode === 'give' || m.mode === 'getback' ? 'out' : 'in', now = Date.now(), d = new Date();
+    const ds = d.getDate() + ' ' + AR_M[d.getMonth()];
+    let loans = (st.loans || []).slice(), msg = '';
+    if (m.mode === 'give' || m.mode === 'borrow') {
+      const name = (lf.name || '').trim();
+      if (!name) { this.say('اكتب اسم الشخص'); return; }
+      const i = loans.findIndex((l) => l.dir === dir && !l.doneAt && l.name === name);
+      const e = { ts: now, amt: a, how: 'give', date: ds };
+      if (i !== -1) loans[i] = Object.assign({}, loans[i], { amount: Math.round((loans[i].amount + a) * 1000) / 1000, log: (loans[i].log || []).concat([e]) });
+      else loans.unshift({ id: 'L' + now, name, dir, amount: a, back: 0, ts: now, date: ds, log: [e] });
+      msg = dir === 'out' ? 'سجّلت ' + fmt(a) + ' ⃄ سلفة عند ' + name + '، وما انحسبت من مصاريفك' : 'سجّلت إنك استلفت ' + fmt(a) + ' ⃄ من ' + name + '، وما انحسبت دخل';
+    } else {
+      const i = loans.findIndex((l) => l.id === lf.loanId);
+      if (i === -1) { this.say('اختر الشخص'); return; }
+      const l = loans[i], back = Math.round(((l.back || 0) + a) * 1000) / 1000, left = Math.round((l.amount - back) * 1000) / 1000;
+      loans[i] = Object.assign({}, l, { back, log: (l.log || []).concat([{ ts: now, amt: -a, how: 'back', date: ds }]), doneAt: left <= 0 ? now : null });
+      msg = dir === 'out' ? (left <= 0 ? l.name + ' رجّع لك كل السلفة ✓' : l.name + ' رجّع ' + fmt(a) + ' ⃄ · باقي عليه ' + fmt(left) + ' ⃄') : (left <= 0 ? 'سدّدت كل اللي عليك لـ' + l.name + ' ✓' : 'سدّدت ' + fmt(a) + ' ⃄ لـ' + l.name + ' · باقي عليك ' + fmt(left) + ' ⃄');
+    }
+    const upd = { loans, modal: null, lf: { name: '', amount: '', loanId: null } };
+    if (m.pid != null) upd.pending = st.pending.filter((x) => x.id !== m.pid);
+    this.setState(upd);
+    this.say(msg);
+  }
+  loanViews() {
+    const st = this.state, loans = st.loans || [];
+    const openOut = loans.filter((l) => l.dir === 'out' && !l.doneAt), openIn = loans.filter((l) => l.dir === 'in' && !l.doneAt);
+    const leftOf = (l) => Math.round((l.amount - (l.back || 0)) * 1000) / 1000;
+    const sum = (arr) => arr.reduce((s, l) => s + leftOf(l), 0);
+    const row = (l) => ({ name: l.name, left: fmt(leftOf(l)), out: l.dir === 'out', inn: l.dir === 'in', done: !!l.doneAt, notDone: !l.doneAt,
+      sub: l.doneAt ? (l.dir === 'out' ? 'رجّع كل شي ✓' : 'سدّدت كل شي ✓') + ' · ' + fmt(l.amount) + ' ⃄' : (l.dir === 'out' ? 'عليه لك' : 'عليك له') + ' · من ' + (l.date || '') + ((l.back || 0) > 0 ? ' · رجع ' + fmt(l.back) + ' من ' + fmt(l.amount) : ''),
+      amtC: l.dir === 'out' ? '#23624D' : '#9C2F3D', bg: l.dir === 'out' ? '#E3F0EA' : '#F6E1E3', initial: (l.name || '؟').trim().charAt(0),
+      backLabel: l.dir === 'out' ? 'رجّع' : 'سدّدت', back: () => this.openLoan(l.dir === 'out' ? 'getback' : 'payback', null, l.id),
+      remove: () => { this.setState({ loans: (this.state.loans || []).filter((x) => x.id !== l.id) }); this.say('انحذفت من السلف'); } });
+    const m = st.modal && st.modal.type === 'loan' ? st.modal : null;
+    let lfv = { picks: [], names: [] };
+    if (m) {
+      const p = m.pid != null ? st.pending.find((x) => x.id === m.pid) : null;
+      const dir = m.mode === 'give' || m.mode === 'getback' ? 'out' : 'in', isNew = m.mode === 'give' || m.mode === 'borrow';
+      const open = dir === 'out' ? openOut : openIn, lf = st.lf || {};
+      const T = { give: 'سلفة لشخص', borrow: 'استلفت من أحد', getback: 'رجّع لك سلفة', payback: 'سداد دين عليك' }[m.mode];
+      const B = { give: 'المبلغ ينقص من حسابك بس ما ينحسب من مصاريف الشهر، وينحفظ إنه عليه لك.', borrow: 'المبلغ يزيد رصيدك بس ما ينحسب دخل، وينحفظ إنه عليك له.', getback: 'المبلغ يرجع لرصيدك بس ما ينحسب دخل، وينقص من اللي عليه.', payback: 'المبلغ ينقص من رصيدك بس ما ينحسب مصروف، وينقص من اللي عليك.' }[m.mode];
+      lfv = { title: T, body: p ? B : { give: 'تسجيل يدوي: ما يغيّر رصيد أي حساب، بس ينحفظ إنه عليه لك.', borrow: 'تسجيل يدوي: ما يغيّر رصيد أي حساب، بس ينحفظ إنه عليك له.', getback: 'تسجيل يدوي: ما يغيّر رصيد أي حساب، بس ينقص من اللي عليه.', payback: 'تسجيل يدوي: ما يغيّر رصيد أي حساب، بس ينقص من اللي عليك.' }[m.mode], fromMsg: p ? 'من الرسالة: ' + fmt(p.amount) + ' ⃄' + (p.last4 ? ' · ••' + p.last4 : '') : '', hasMsg: !!p,
+        isNew, isBack: !isNew, name: lf.name || '', amount: lf.amount || '',
+        onName: (e) => this.setState({ lf: Object.assign({}, this.state.lf, { name: e.target.value }) }),
+        onAmount: (e) => this.setState({ lf: Object.assign({}, this.state.lf, { amount: e.target.value.replace(/[^0-9.]/g, '') }) }),
+        names: isNew ? open.map((l) => ({ ar: l.name, cbg: lf.name === l.name ? 'var(--soft)' : 'var(--surface)', cbd: lf.name === l.name ? 'var(--accent)' : 'var(--line)', pick: () => this.setState({ lf: Object.assign({}, this.state.lf, { name: l.name }) }) })) : [],
+        hasNames: isNew && open.length > 0,
+        picks: !isNew ? open.map((l) => { const sel = lf.loanId === l.id; return { ar: l.name + ' · ' + fmt(leftOf(l)), aria: sel ? 'true' : 'false', cbg: sel ? 'var(--soft)' : 'var(--surface)', cbd: sel ? 'var(--accent)' : 'var(--line)', cfg: sel ? 'var(--accentText)' : 'var(--ink)', pick: () => this.setState({ lf: Object.assign({}, this.state.lf, { loanId: l.id }) }) }; }) : [],
+        noPicks: !isNew && open.length === 0, save: () => this.saveLoan(), saveLabel: isNew ? 'سجّل' : 'سجّل الرجوع' };
+    }
+    return { loanRows: openOut.concat(openIn).map(row), loansDone: loans.filter((l) => l.doneAt).slice(0, 10).map(row), hasLoansDone: loans.some((l) => l.doneAt),
+      loansOut: fmt(sum(openOut)), loansIn: fmt(sum(openIn)), hasLoansOut: openOut.length > 0, hasLoansIn: openIn.length > 0, noLoans: !openOut.length && !openIn.length,
+      lfv, openLoanGive: () => this.openLoan('give', null), openLoanBorrow: () => this.openLoan('borrow', null) };
   }
   goalViews() {
     const st = this.state, goals = st.goals || [];
@@ -3021,27 +3087,30 @@ class Component extends DCLogic {
       const actions = [];
       const A = (label, fn, primary) => actions.push({ label, fn, cbg: primary ? 'var(--accent)' : 'var(--chip)', cfg: primary ? '#FFFFFF' : 'var(--ink2)' });
       const ign = () => this.dismiss(p.id, 'تجاهلتها، وما سجّلت شي');
+      const hasIn = (st.loans || []).some((l) => l.dir === 'in' && !l.doneAt), hasOut = (st.loans || []).some((l) => l.dir === 'out' && !l.doneAt);
+      const LOUT = () => { A('سلفة لشخص', () => this.openLoan('give', p.id)); if (hasIn) A('سداد دين', () => this.openLoan('payback', p.id)); };
+      const LIN = () => { if (hasOut) A('رجّع سلفة', () => this.openLoan('getback', p.id)); A('استلفت من أحد', () => this.openLoan('borrow', p.id)); };
       if (k === 'suggest' && sc) {
         sub = p.byName ? 'أضافها ' + p.byName + (d ? ' · ' + d : '') : 'رسالة البنك' + (p.last4 ? ' · ••' + p.last4 : '') + ' · ' + d;
         question = 'أظنها ' + sc.ar + '. أضيفها؟';
         path = ICONS[sc.ic]; tone = 'cat'; showChips = exp;
         A('أضف · ' + sc.ar, () => this.approveCat(p.id, p.catId), true);
         A('تعديل', () => this.openPendEdit(p.id));
-        A('تجاهل', ign);
+        LOUT(); A('تجاهل', ign);
       } else if (k === 'unclear') {
         sub = 'غير واضح من الرسالة · ' + d;
         question = p.note + ' وش نوعه؟';
-        showChips = true; A('تعديل', () => this.openPendEdit(p.id)); A('تجاهل', ign);
+        showChips = true; A('تعديل', () => this.openPendEdit(p.id)); LOUT(); A('تجاهل', ign);
       } else if (k === 'transfer' && p.toLabel) {
         title = p.merchant; sub = 'من حسابك ••' + p.last4 + ' · ' + d;
         question = 'تحويل بين حساباتك ولا مصروف؟ إذا مصروف، اختر فئته من تحت. والرصيد انخصم في الحالتين.'; path = ICONS.swap; showChips = true;
         A('تحويل · مو مصروف', () => this.dismiss(p.id, 'تمام، تحويل بين حساباتك وما يدخل المصاريف'), true);
-        A('تجاهل', ign);
+        LOUT(); A('تجاهل', ign);
       } else if (k === 'transfer') {
         title = 'تحويل من حسابك ••' + p.last4; sub = 'عبر mBanking · ' + d;
         question = 'هالتحويل حق إيش؟'; path = ICONS.swap; showChips = true;
         A('تحويل لحسابي · مو مصروف', () => this.dismiss(p.id, 'تمام، تحويل داخلي وما يدخل المصاريف'));
-        A('تجاهل', ign);
+        LOUT(); A('تجاهل', ign);
       } else if (k === 'internal' && p.single) {
         title = 'تحويل بين حساباتك'; sub = '••' + p.fromLast4 + ' ← ••' + p.toLast4 + ' · ' + d;
         question = 'تحويل بين حساباتك ولا مصروف؟ الرصيدين تحدّثوا.';
@@ -3059,7 +3128,7 @@ class Component extends DCLogic {
         question = 'أضيفه كدخل؟'; path = ICONS.piggy; tone = 'ok';
         A('دخل لمرة واحدة', () => this.creditOnce(p.id), true);
         A('هذا راتبي', () => this.salaryYes(p.id));
-        A('تجاهل', ign);
+        LIN(); A('تجاهل', ign);
       } else if (k === 'salary') {
         title = 'نزل راتبك؟'; sub = (p.bank ? bankOf(p.bank).ar + ' · ' : '') + (p.last4 ? '••' + p.last4 + ' · ' : '') + d;
         question = 'إذا هذا الراتب، أبدأ شهر مالي جديد من اليوم وأقترح عليك تدخر المتبقي من الشهر اللي راح.';
@@ -3728,7 +3797,7 @@ class Component extends DCLogic {
         return { ar: this.catAr(k), amt: fmt(b), spent: fmt(sp), pct: Math.min(100, sp / b * 100).toFixed(1), bar: sp > b ? '#9C2F3D' : (sp >= b * 0.8 ? '#B0703F' : '#2E8A6B'),
           remove: () => { const nb = Object.assign({}, this.state.budgets); delete nb[k]; this.setState({ budgets: nb }); this.say('ألغيت السقف'); } };
       }),
-      goalsView: [], ...this.goalViews(),
+      goalsView: [], ...this.goalViews(), ...this.loanViews(),
 
       curTrip, pastTrips, hasPastTrips: pastTrips.length > 0, isTrip: st.screen === 'trip', td,
       tripBack: () => this.go(st.tripBackScreen && st.tripBackScreen !== 'trip' ? st.tripBackScreen : 'travel'),
@@ -3886,7 +3955,7 @@ class Component extends DCLogic {
         ['shareApp', 'M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4']
       ].map((x) => ({ label: t[x[0]], path: x[1], fn: () => this.say(t.soonLink) })),
       hasModal: !!st.modal,
-      modal: { transfer: !!st.modal && st.modal.type === 'transfer', move: !!st.modal && st.modal.type === 'move', hold: !!st.modal && st.modal.type === 'hold', tripPast: !!st.modal && st.modal.type === 'tripPast', pendEdit: !!st.modal && st.modal.type === 'pendEdit', adjBal: !!st.modal && st.modal.type === 'adjBal', signOut: !!st.modal && st.modal.type === 'signOut', instForm: !!st.modal && st.modal.type === 'instForm', goal: !!st.modal && st.modal.type === 'goal', goalForm: !!st.modal && st.modal.type === 'goalForm', inst: !!st.modal && st.modal.type === 'inst', subForm: !!st.modal && st.modal.type === 'subForm', sub: !!st.modal && st.modal.type === 'sub', tx: !!st.modal && st.modal.type === 'tx', report: !!st.modal && st.modal.type === 'report', profile: !!st.modal && st.modal.type === 'profile', pin: !!st.modal && st.modal.type === 'pin', deleteAll: !!st.modal && st.modal.type === 'deleteAll', restoreDrive: !!st.modal && st.modal.type === 'restoreDrive', shareTrip: !!st.modal && st.modal.type === 'shareTrip' },
+      modal: { transfer: !!st.modal && st.modal.type === 'transfer', move: !!st.modal && st.modal.type === 'move', hold: !!st.modal && st.modal.type === 'hold', tripPast: !!st.modal && st.modal.type === 'tripPast', pendEdit: !!st.modal && st.modal.type === 'pendEdit', adjBal: !!st.modal && st.modal.type === 'adjBal', signOut: !!st.modal && st.modal.type === 'signOut', loan: !!st.modal && st.modal.type === 'loan', instForm: !!st.modal && st.modal.type === 'instForm', goal: !!st.modal && st.modal.type === 'goal', goalForm: !!st.modal && st.modal.type === 'goalForm', inst: !!st.modal && st.modal.type === 'inst', subForm: !!st.modal && st.modal.type === 'subForm', sub: !!st.modal && st.modal.type === 'sub', tx: !!st.modal && st.modal.type === 'tx', report: !!st.modal && st.modal.type === 'report', profile: !!st.modal && st.modal.type === 'profile', pin: !!st.modal && st.modal.type === 'pin', deleteAll: !!st.modal && st.modal.type === 'deleteAll', restoreDrive: !!st.modal && st.modal.type === 'restoreDrive', shareTrip: !!st.modal && st.modal.type === 'shareTrip' },
       closeModal: () => this.setState({ modal: null, pinBuf: '', pinErr: false, pinStage: null, txEdit: null, instPayAsk: null }),
       pinTitle: st.pinStage === 'confirm' ? t.confirmPin : t.setPin, pinErrText: st.pinErr ? (st.locked ? t.wrongPin : t.pinMismatch) : '',
       keypad, pinDots, pinDotsCls: st.pinErr ? 'shake' : '',
