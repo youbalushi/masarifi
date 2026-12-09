@@ -672,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.2.0';
-const APP_BUILD = '58';
+const APP_VERSION = '2.2.1';
+const APP_BUILD = '59';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -1101,6 +1101,41 @@ class Component extends DCLogic {
     if (!p || !hh) return;
     this.setState({ pending: st.pending.filter((x) => x.id !== pid), accounts: st.accounts.map((x) => (x.id === hh.a.id ? Object.assign({}, x, { held: (x.held || []).filter((y) => y.id !== hh.h.id) }) : x)) });
     this.say('تمام، رجع المبلغ لصاحبه وانشال من المعزولة. ما انحسب مصروف');
+  }
+  // ===== تقسيم إيداع: جزء لك (دخل) والباقي مو لك (عزل أو سلفة) =====
+  openSplit(pid) {
+    const p = this.state.pending.find((x) => x.id === pid);
+    if (!p) return;
+    this.setState({ modal: { type: 'split', pid }, sp: { mine: '', kind: 'hold', title: '', name: '' } });
+  }
+  saveSplit() {
+    const st = this.state, m = st.modal || {}, sp = st.sp || {}, p = st.pending.find((x) => x.id === m.pid);
+    if (!p) { this.setState({ modal: null }); return; }
+    const mine = Math.round((parseFloat(sp.mine) || 0) * 1000) / 1000, rest = Math.round((p.amount - mine) * 1000) / 1000;
+    if (mine < 0 || rest <= 0) { this.say('اكتب كم لك، ولازم يكون أقل من ' + fmt(p.amount)); return; }
+    const label = (sp.kind === 'hold' ? (sp.title || '') : (sp.name || '')).trim();
+    if (!label) { this.say(sp.kind === 'hold' ? 'اكتب عنوان المبلغ اللي مو لك' : 'اكتب اسم الشخص'); return; }
+    let accounts = this.balUpdated(st.accounts, p.last4, p.balance, p.arrTs || p.ts);
+    const a = accounts.find((x) => p.last4 && x.last4 === p.last4) || accounts.find((x) => x.last4 && p.last4 && String(p.last4).endsWith(x.last4));
+    const upd = { pending: st.pending.filter((x) => x.id !== p.id), modal: null, sp: null };
+    if (mine > 0) upd.income = st.income.concat([{ id: this.newId(), name: 'إيداع في ••' + (p.last4 || ''), amount: mine, once: true, ts: Date.now(), dateShort: p.dateShort || todayLabels().dateShort }]);
+    let msg = (mine > 0 ? fmt(mine) + ' ⃄ انحسبت دخل' : 'ما انحسب شي دخل') + ' · ';
+    if (sp.kind === 'hold') {
+      if (!a) { this.say('ما لقيت الحساب عشان أعزل فيه. سجّل الحساب أول'); return; }
+      const item = { id: this.newId(), title: label, amount: rest, ts: Date.now() };
+      accounts = accounts.map((x) => (x.id === a.id ? Object.assign({}, x, { held: (x.held || []).concat([item]) }) : x));
+      msg += 'انعزل ' + fmt(rest) + ' ⃄ باسم ' + label;
+    } else {
+      const now = Date.now(), d = new Date(), ds = d.getDate() + ' ' + AR_M[d.getMonth()], loans = (st.loans || []).slice();
+      const i = loans.findIndex((l) => l.dir === 'in' && !l.doneAt && l.name === label), e = { ts: now, amt: rest, how: 'give', date: ds };
+      if (i !== -1) loans[i] = Object.assign({}, loans[i], { amount: Math.round((loans[i].amount + rest) * 1000) / 1000, log: (loans[i].log || []).concat([e]) });
+      else loans.unshift({ id: 'L' + now, name: label, dir: 'in', amount: rest, back: 0, ts: now, date: ds, log: [e] });
+      upd.loans = loans;
+      msg += fmt(rest) + ' ⃄ انسجلت سلفة عليك لـ' + label;
+    }
+    upd.accounts = accounts;
+    this.setState(upd);
+    this.say(msg);
   }
   // ===== عزل مبلغ =====
   addHeld() {
@@ -3128,6 +3163,7 @@ class Component extends DCLogic {
         question = 'أضيفه كدخل؟'; path = ICONS.piggy; tone = 'ok';
         A('دخل لمرة واحدة', () => this.creditOnce(p.id), true);
         A('هذا راتبي', () => this.salaryYes(p.id));
+        A('قسّم المبلغ', () => this.openSplit(p.id));
         LIN(); A('تجاهل', ign);
       } else if (k === 'salary') {
         title = 'نزل راتبك؟'; sub = (p.bank ? bankOf(p.bank).ar + ' · ' : '') + (p.last4 ? '••' + p.last4 + ' · ' : '') + d;
@@ -3135,6 +3171,7 @@ class Component extends DCLogic {
         path = ICONS.piggy; tone = 'ok';
         A('نعم، ابدأ شهر جديد', () => this.salaryYes(p.id), true);
         A('لا، دخل لمرة واحدة', () => this.creditOnce(p.id));
+        A('قسّم المبلغ', () => this.openSplit(p.id));
         A('تجاهل', ign);
       } else if (k === 'inst') {
         sub = 'موعد القسط · ' + d;
@@ -3798,6 +3835,18 @@ class Component extends DCLogic {
           remove: () => { const nb = Object.assign({}, this.state.budgets); delete nb[k]; this.setState({ budgets: nb }); this.say('ألغيت السقف'); } };
       }),
       goalsView: [], ...this.goalViews(), ...this.loanViews(),
+      spv: (() => {
+        const m = st.modal && st.modal.type === 'split' ? st.modal : null, p = m ? st.pending.find((x) => x.id === m.pid) : null;
+        if (!p) return { kinds: [] };
+        const sp = st.sp || {}, setS = (o) => this.setState({ sp: Object.assign({}, this.state.sp, o) });
+        const mine = parseFloat(sp.mine), rest = Math.round((p.amount - (mine > 0 ? mine : 0)) * 1000) / 1000;
+        const kinds = [{ k: 'hold', ar: 'أمانة لأحد · اعزلها' }, { k: 'borrow', ar: 'سلفة عليّ' }].map((c) => { const sel = (sp.kind || 'hold') === c.k; return { ar: c.ar, aria: sel ? 'true' : 'false', cbg: sel ? 'var(--soft)' : 'var(--surface)', cbd: sel ? 'var(--accent)' : 'var(--line)', cfg: sel ? 'var(--accentText)' : 'var(--ink)', pick: () => setS({ kind: c.k }) }; });
+        return { total: fmt(p.amount) + ' ⃄' + (p.last4 ? ' · ••' + p.last4 : ''), mine: sp.mine || '', onMine: (e) => setS({ mine: e.target.value.replace(/[^0-9.]/g, '') }),
+          rest: mine >= 0 && rest > 0 ? fmt(rest) + ' ⃄' : '—', kinds, isHold: (sp.kind || 'hold') === 'hold', isBorrow: sp.kind === 'borrow',
+          title: sp.title || '', onTitle: (e) => setS({ title: e.target.value }), name: sp.name || '', onName: (e) => setS({ name: e.target.value }),
+          note: (sp.kind || 'hold') === 'hold' ? 'الباقي يظل في رصيد الحساب بس ما ينحسب من المتاح لك، لين تسلّمه لصاحبه.' : 'الباقي ينحفظ في السلف إنه عليك، وما ينحسب دخل.',
+          save: () => this.saveSplit() };
+      })(),
 
       curTrip, pastTrips, hasPastTrips: pastTrips.length > 0, isTrip: st.screen === 'trip', td,
       tripBack: () => this.go(st.tripBackScreen && st.tripBackScreen !== 'trip' ? st.tripBackScreen : 'travel'),
@@ -3955,7 +4004,7 @@ class Component extends DCLogic {
         ['shareApp', 'M18 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM8.6 13.5l6.8 4M15.4 6.5l-6.8 4']
       ].map((x) => ({ label: t[x[0]], path: x[1], fn: () => this.say(t.soonLink) })),
       hasModal: !!st.modal,
-      modal: { transfer: !!st.modal && st.modal.type === 'transfer', move: !!st.modal && st.modal.type === 'move', hold: !!st.modal && st.modal.type === 'hold', tripPast: !!st.modal && st.modal.type === 'tripPast', pendEdit: !!st.modal && st.modal.type === 'pendEdit', adjBal: !!st.modal && st.modal.type === 'adjBal', signOut: !!st.modal && st.modal.type === 'signOut', loan: !!st.modal && st.modal.type === 'loan', instForm: !!st.modal && st.modal.type === 'instForm', goal: !!st.modal && st.modal.type === 'goal', goalForm: !!st.modal && st.modal.type === 'goalForm', inst: !!st.modal && st.modal.type === 'inst', subForm: !!st.modal && st.modal.type === 'subForm', sub: !!st.modal && st.modal.type === 'sub', tx: !!st.modal && st.modal.type === 'tx', report: !!st.modal && st.modal.type === 'report', profile: !!st.modal && st.modal.type === 'profile', pin: !!st.modal && st.modal.type === 'pin', deleteAll: !!st.modal && st.modal.type === 'deleteAll', restoreDrive: !!st.modal && st.modal.type === 'restoreDrive', shareTrip: !!st.modal && st.modal.type === 'shareTrip' },
+      modal: { transfer: !!st.modal && st.modal.type === 'transfer', move: !!st.modal && st.modal.type === 'move', hold: !!st.modal && st.modal.type === 'hold', tripPast: !!st.modal && st.modal.type === 'tripPast', pendEdit: !!st.modal && st.modal.type === 'pendEdit', adjBal: !!st.modal && st.modal.type === 'adjBal', signOut: !!st.modal && st.modal.type === 'signOut', split: !!st.modal && st.modal.type === 'split', loan: !!st.modal && st.modal.type === 'loan', instForm: !!st.modal && st.modal.type === 'instForm', goal: !!st.modal && st.modal.type === 'goal', goalForm: !!st.modal && st.modal.type === 'goalForm', inst: !!st.modal && st.modal.type === 'inst', subForm: !!st.modal && st.modal.type === 'subForm', sub: !!st.modal && st.modal.type === 'sub', tx: !!st.modal && st.modal.type === 'tx', report: !!st.modal && st.modal.type === 'report', profile: !!st.modal && st.modal.type === 'profile', pin: !!st.modal && st.modal.type === 'pin', deleteAll: !!st.modal && st.modal.type === 'deleteAll', restoreDrive: !!st.modal && st.modal.type === 'restoreDrive', shareTrip: !!st.modal && st.modal.type === 'shareTrip' },
       closeModal: () => this.setState({ modal: null, pinBuf: '', pinErr: false, pinStage: null, txEdit: null, instPayAsk: null }),
       pinTitle: st.pinStage === 'confirm' ? t.confirmPin : t.setPin, pinErrText: st.pinErr ? (st.locked ? t.wrongPin : t.pinMismatch) : '',
       keypad, pinDots, pinDotsCls: st.pinErr ? 'shake' : '',
