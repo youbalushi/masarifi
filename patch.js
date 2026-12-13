@@ -581,11 +581,16 @@
         self.restoreData(d);
       });
     }
+    bkMark(kind) {
+      try { var m = JSON.parse(localStorage.getItem('mz_bk_last') || '{}'); m[kind] = Date.now(); localStorage.setItem('mz_bk_last', JSON.stringify(m)); } catch (e) {}
+      this.__forceRender && this.__forceRender();
+    }
     uploadDrive() {
       var self = this;
       if (!ok('shareToDrive')) { this.say('هذي تشتغل في التطبيق على الجوال'); return; }
       saveNow();
       call('shareToDrive').then(function (r) {
+        if (r && r.ok) self.bkMark('drive');
         if (r && r.ok && r.ios) self.say(r.shared ? 'تمام' : 'انحفظ الملف');
         else if (r && r.ok) self.say(r.drive ? 'اختر الحساب والمجلد في Google Drive واضغط حفظ' : 'Google Drive مو موجود في جوالك، اختر وين تحفظ النسخة');
         else if (r && r.code === 'declined') return;
@@ -597,7 +602,7 @@
       if (!ok('saveToDownloads')) { this.exportFile(); return; }
       saveNow();
       call('saveToDownloads').then(function (r) {
-        if (r && r.ok) self.say('انحفظت في التنزيلات ← Masarifi باسم ' + r.name);
+        if (r && r.ok) { self.bkMark('phone'); self.say('انحفظت في التنزيلات ← Masarifi باسم ' + r.name); }
         else self.exportFile();
       });
     }
@@ -675,7 +680,13 @@
       v.exportPdf = function () { self.setState({ modal: null, screen: 'stats', rp: Object.assign({}, self.state.rp, { mode: 'cycle' }) }); self.say('اضغط PDF فوق عشان تطلع التقرير'); };
       var bi = this.backupInfo() || {};
       var lastTxt = bi.last ? (function () { var d = new Date(bi.last); return d.getDate() + ' ' + AR_M[d.getMonth()] + ' ' + (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); })() : '';
+      var bkm = {}; try { bkm = JSON.parse(localStorage.getItem('mz_bk_last') || '{}') || {}; } catch (e) {}
+      var when = function (ts) { if (!ts) return ''; var d = new Date(ts), n = new Date(), hm = (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); var days = Math.floor((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return (days === 0 ? 'اليوم' : days === 1 ? 'أمس' : d.getDate() + ' ' + AR_M[d.getMonth()]) + ' ' + hm + (days > 1 ? ' (قبل ' + days + ' يوم)' : ''); };
+      var phoneTs = Math.max(bkm.phone || 0, bi.last || 0), lastAny = Math.max(bkm.drive || 0, phoneTs);
       v.bk = {
+        lastDrive: bkm.drive ? 'آخر رفع على جوجل درايف: ' + when(bkm.drive) : 'ما رفعت نسخة على جوجل درايف من هالجوال',
+        lastPhone: phoneTs ? 'آخر نسخة على الجوال: ' + when(phoneTs) : '', hasPhone: !IOS && !!phoneTs,
+        lastC: !lastAny || Date.now() - lastAny > 7 * 864e5 ? '#A85A2C' : 'var(--muted)',
         auto: !!bi.auto,
         status: bi.auto ? (bi.err ? 'آخر نسخة تلقائية ما انحفظت، جرّب "انسخ الحين"' : (lastTxt ? 'آخر نسخة تلقائية: ' + lastTxt + ' · في ' + (bi.where || 'التنزيلات ← Masarifi') : 'بتنحفظ أول نسخة الحين')) : 'مقفل',
         statusC: bi.auto && bi.err ? '#9C2F3D' : 'var(--muted)',
