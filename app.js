@@ -672,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.2.2';
-const APP_BUILD = '60';
+const APP_VERSION = '2.2.3';
+const APP_BUILD = '61';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -689,7 +689,7 @@ function makeInitialState() {
     cycle: 1, cycleStart: new Date(now0.getFullYear(), now0.getMonth(), 1).getTime(), cycleStartLabel: '1 ' + AR_M[now0.getMonth()], cycleSalary: false, cycles: [],
     chat: [{ role: 'assistant', text: 'هلا، أنا مستشارك المالي.\nأتابع أرصدتك ومصاريفك وأقساطك، وأنبهك من نفسي إذا شفت شي يضر ميزانيتك.\nاسألني أي شي: أرتب لك ميزانية، أو أسوي لك خطة للتخلص من الديون، أو أوريك وين تقدر توفر.' }],
     chatInput: '', chatBusy: false, unread: 0, nudge: '', expanded: null, savingsOffer: null, aiReady: false,
-    heads: null, shadeOpen: false, advNotes: [], budgets: {}, ledger: {}, tplAcc: {}, loans: [], lf: { name: '', amount: '', loanId: null }, goals: [], gf: null, gAmt: '', goalAsk: null, goalLogAsk: null,
+    heads: null, shadeOpen: false, advNotes: [], budgets: {}, ledger: {}, tplAcc: {}, loans: [], lf: { name: '', amount: '', loanIds: [] }, goals: [], gf: null, gAmt: '', goalAsk: null, goalLogAsk: null,
     profile: { name: '', email: '' }, pf: { name: '', email: '' }, lang: 'ar',
     cats: DEFAULT_CATS.map((c) => Object.assign({}, c)),
     notif: { sms: true, advisor: true, inst: true },
@@ -1285,7 +1285,15 @@ class Component extends DCLogic {
     const open = (st.loans || []).filter((l) => l.dir === dir && !l.doneAt);
     let amt = p ? p.amount : '';
     if (loanId != null && !p) { const l = open.find((x) => x.id === loanId); if (l) amt = Math.round((l.amount - (l.back || 0)) * 1000) / 1000; }
-    this.setState({ modal: { type: 'loan', mode, pid: p ? p.id : null }, lf: { name: '', amount: amt === '' ? '' : String(amt), loanId: loanId != null ? loanId : (open.length === 1 && (mode === 'getback' || mode === 'payback') ? open[0].id : null) } });
+    let ids = loanId != null ? [loanId] : (open.length === 1 && (mode === 'getback' || mode === 'payback') ? [open[0].id] : []);
+    // من رسالة: إذا المبلغ يساوي مجموع سلف معينة، نختارها تلقائياً
+    if (p && !ids.length && (mode === 'getback' || mode === 'payback')) {
+      const left = (l) => Math.round((l.amount - (l.back || 0)) * 1000) / 1000, n = Math.min(open.length, 12);
+      const one = open.find((l) => Math.abs(left(l) - p.amount) < 0.0005);
+      if (one) ids = [one.id];
+      else for (let mask = 1; mask < (1 << n) && !ids.length; mask++) { let sum = 0; const sel = []; for (let b = 0; b < n; b++) if (mask & (1 << b)) { sum += left(open[b]); sel.push(open[b].id); } if (Math.abs(sum - p.amount) < 0.0005) ids = sel; }
+    }
+    this.setState({ modal: { type: 'loan', mode, pid: p ? p.id : null }, lf: { name: '', amount: amt === '' ? '' : String(amt), loanIds: ids } });
   }
   saveLoan() {
     const st = this.state, m = st.modal || {}, lf = st.lf || {}, a = Math.round((parseFloat(lf.amount) || 0) * 1000) / 1000;
@@ -1302,13 +1310,24 @@ class Component extends DCLogic {
       else loans.unshift({ id: 'L' + now, name, dir, amount: a, back: 0, ts: now, date: ds, log: [e] });
       msg = dir === 'out' ? 'سجّلت ' + fmt(a) + ' ⃄ سلفة عند ' + name + '، وما انحسبت من مصاريفك' : 'سجّلت إنك استلفت ' + fmt(a) + ' ⃄ من ' + name + '، وما انحسبت دخل';
     } else {
-      const i = loans.findIndex((l) => l.id === lf.loanId);
-      if (i === -1) { this.say('اختر الشخص'); return; }
-      const l = loans[i], back = Math.round(((l.back || 0) + a) * 1000) / 1000, left = Math.round((l.amount - back) * 1000) / 1000;
-      loans[i] = Object.assign({}, l, { back, log: (l.log || []).concat([{ ts: now, amt: -a, how: 'back', date: ds }]), doneAt: left <= 0 ? now : null });
-      msg = dir === 'out' ? (left <= 0 ? l.name + ' رجّع لك كل السلفة ✓' : l.name + ' رجّع ' + fmt(a) + ' ⃄ · باقي عليه ' + fmt(left) + ' ⃄') : (left <= 0 ? 'سدّدت كل اللي عليك لـ' + l.name + ' ✓' : 'سدّدت ' + fmt(a) + ' ⃄ لـ' + l.name + ' · باقي عليك ' + fmt(left) + ' ⃄');
+      const ids = (lf.loanIds || []).filter((id) => loans.some((l) => l.id === id && !l.doneAt));
+      if (!ids.length) { this.say('اختر الشخص'); return; }
+      const leftOf = (l) => Math.round((l.amount - (l.back || 0)) * 1000) / 1000;
+      const total = ids.reduce((s2, id) => s2 + leftOf(loans.find((l) => l.id === id)), 0);
+      if (ids.length > 1 && a > total + 0.0005) { this.say('المبلغ أكثر من مجموع اللي اخترتهم (' + fmt(total) + ' ⃄). استخدم "قسّم المبلغ" للزيادة'); return; }
+      let rem = a; const parts = [];
+      ids.forEach((id, k) => {
+        const i = loans.findIndex((l) => l.id === id), l = loans[i];
+        const take = k === ids.length - 1 && ids.length === 1 ? rem : Math.min(rem, leftOf(l));
+        if (!(take > 0)) return;
+        rem = Math.round((rem - take) * 1000) / 1000;
+        const back = Math.round(((l.back || 0) + take) * 1000) / 1000, left = Math.round((l.amount - back) * 1000) / 1000;
+        loans[i] = Object.assign({}, l, { back, log: (l.log || []).concat([{ ts: now, amt: -take, how: 'back', date: ds }]), doneAt: left <= 0 ? now : null });
+        parts.push(left <= 0 ? l.name + ' ✓' : l.name + ' (باقي ' + fmt(left) + ')');
+      });
+      msg = (dir === 'out' ? 'رجعت ' : 'سدّدت ') + fmt(a) + ' ⃄ · ' + parts.join('، ');
     }
-    const upd = { loans, modal: null, lf: { name: '', amount: '', loanId: null } };
+    const upd = { loans, modal: null, lf: { name: '', amount: '', loanIds: [] } };
     if (m.pid != null) upd.pending = st.pending.filter((x) => x.id !== m.pid);
     this.setState(upd);
     this.say(msg);
@@ -1337,7 +1356,11 @@ class Component extends DCLogic {
         onAmount: (e) => this.setState({ lf: Object.assign({}, this.state.lf, { amount: e.target.value.replace(/[^0-9.]/g, '') }) }),
         names: isNew ? open.map((l) => ({ ar: l.name, cbg: lf.name === l.name ? 'var(--soft)' : 'var(--surface)', cbd: lf.name === l.name ? 'var(--accent)' : 'var(--line)', pick: () => this.setState({ lf: Object.assign({}, this.state.lf, { name: l.name }) }) })) : [],
         hasNames: isNew && open.length > 0,
-        picks: !isNew ? open.map((l) => { const sel = lf.loanId === l.id; return { ar: l.name + ' · ' + fmt(leftOf(l)), aria: sel ? 'true' : 'false', cbg: sel ? 'var(--soft)' : 'var(--surface)', cbd: sel ? 'var(--accent)' : 'var(--line)', cfg: sel ? 'var(--accentText)' : 'var(--ink)', pick: () => this.setState({ lf: Object.assign({}, this.state.lf, { loanId: l.id }) }) }; }) : [],
+        picks: !isNew ? open.map((l) => { const ids = lf.loanIds || [], sel = ids.indexOf(l.id) !== -1; return { ar: (sel ? '✓ ' : '') + l.name + ' · ' + fmt(leftOf(l)), aria: sel ? 'true' : 'false', cbg: sel ? 'var(--soft)' : 'var(--surface)', cbd: sel ? 'var(--accent)' : 'var(--line)', cfg: sel ? 'var(--accentText)' : 'var(--ink)',
+          pick: () => { const cur = (this.state.lf.loanIds || []).slice(), k = cur.indexOf(l.id); if (k === -1) cur.push(l.id); else cur.splice(k, 1);
+            const sum = Math.round(cur.reduce((s2, id) => { const x = open.find((y) => y.id === id); return s2 + (x ? leftOf(x) : 0); }, 0) * 1000) / 1000;
+            this.setState({ lf: Object.assign({}, this.state.lf, { loanIds: cur }, p ? {} : { amount: sum > 0 ? String(sum) : '' }) }); } }; }) : [],
+        selSum: (() => { const ids = lf.loanIds || []; if (isNew || ids.length < 2) return ''; const sum = ids.reduce((s2, id) => { const x = open.find((y) => y.id === id); return s2 + (x ? leftOf(x) : 0); }, 0); return 'اخترت ' + ids.length + ' · المجموع ' + fmt(sum) + ' ⃄'; })(),
         noPicks: !isNew && open.length === 0, save: () => this.saveLoan(), saveLabel: isNew ? 'سجّل' : 'سجّل الرجوع' };
     }
     return { loanRows: openOut.concat(openIn).map(row), loansDone: loans.filter((l) => l.doneAt).slice(0, 10).map(row), hasLoansDone: loans.some((l) => l.doneAt),
