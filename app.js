@@ -672,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.2.3';
-const APP_BUILD = '61';
+const APP_VERSION = '2.2.4';
+const APP_BUILD = '62';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -1148,6 +1148,21 @@ class Component extends DCLogic {
     const item = { id: this.newId(), title: h.title.trim(), amount: Math.round(amt * 1000) / 1000, ts: Date.now() };
     this.setState({ accounts: st.accounts.map((x) => (x.id === a.id ? Object.assign({}, x, { held: (x.held || []).concat([item]) }) : x)), modal: null, hd: null });
     this.say('انعزل ' + fmt(item.amount) + ' ⃄ باسم ' + item.title);
+  }
+  // صرفت من المبلغ المعزول: ننقّص المعزول (الأحدث أول) بقد اللي نقص
+  trimHeld(accId, amt, pid) {
+    const st = this.state, a = st.accounts.find((x) => x.id === accId);
+    if (!a) return;
+    let left = Math.round(amt * 1000) / 1000; const gone = [], cut = [];
+    const held = (a.held || []).slice().reverse().map((h) => {
+      if (h.goalId || left <= 0) return h;
+      const take = Math.min(left, Number(h.amount) || 0); left = Math.round((left - take) * 1000) / 1000;
+      const rest = Math.round(((Number(h.amount) || 0) - take) * 1000) / 1000;
+      if (rest <= 0.0005) { gone.push(h.title); return null; }
+      cut.push(h.title + ' (باقي ' + fmt(rest) + ')'); return Object.assign({}, h, { amount: rest });
+    }).filter(Boolean).reverse();
+    this.setState({ accounts: st.accounts.map((x) => (x.id === a.id ? Object.assign({}, x, { held }) : x)), pending: st.pending.map((x) => (x.id === pid ? Object.assign({}, x, { heldKeep: true }) : x)) });
+    this.say('نقص المعزول ' + fmt(amt) + ' ⃄' + (gone.length ? ' · انشال: ' + gone.join('، ') : '') + (cut.length ? ' · ' + cut.join('، ') : ''));
   }
   releaseHeld(accId, hid, returned) {
     const st = this.state, a = st.accounts.find((x) => x.id === accId);
@@ -3710,7 +3725,7 @@ class Component extends DCLogic {
       monthLabel: AR_M[now.getMonth()] + ' ' + now.getFullYear(),
       totalStr: fmt(allSpent), fixedStr: fmt(instPaid), incomeStr: incomeSum > 0 ? fmt(incomeSum) : '—',
       remainStr: incomeSum > 0 ? fmt(incomeSum - allSpent) : '—', noIncome: incomeSum <= 0, spentW: spentW.toFixed(1),
-      hasPending: st.pending.length > 0, pendingCount: String(st.pending.length), pendingView: pendingView.map((v, i) => { const p = st.pending[i]; const nacc = st.accounts.filter((a) => a.type !== 'card' && a.type !== 'cash'); if (p && !p.last4 && p.tpl && (p.kind === 'credit' || p.kind === 'salary') && nacc.length) { v = Object.assign({}, v, { question: 'الرسالة ما فيها رقم الحساب. في أي حساب نزل؟ أحدّث رصيده وأتذكره للرسائل الجاية.' + (p.kind === 'salary' ? ' وإذا هذا مو راتبك الأساسي، اختر "لا، دخل لمرة واحدة".' : ''), actions: nacc.map((a) => ({ label: 'في ' + accLabel(a), fn: () => this.setPendAcc(p.id, a.id), cbg: 'var(--soft)', cfg: 'var(--accentText)' })).concat(v.actions || []) }); } return p && p.newSender ? Object.assign({}, v, { question: '⚠️ أول رسالة توصلني من "' + p.sender + '". تأكد إنها من البنك قبل لا توافق. ' + v.question, bd: '#E0A458' }) : v; }),
+      hasPending: st.pending.length > 0, pendingCount: String(st.pending.length), pendingView: pendingView.map((v, i) => { const p = st.pending[i]; const nacc = st.accounts.filter((a) => a.type !== 'card' && a.type !== 'cash'); if (p && !p.last4 && p.tpl && (p.kind === 'credit' || p.kind === 'salary') && nacc.length) { v = Object.assign({}, v, { question: 'الرسالة ما فيها رقم الحساب. في أي حساب نزل؟ أحدّث رصيده وأتذكره للرسائل الجاية.' + (p.kind === 'salary' ? ' وإذا هذا مو راتبك الأساسي، اختر "لا، دخل لمرة واحدة".' : ''), actions: nacc.map((a) => ({ label: 'في ' + accLabel(a), fn: () => this.setPendAcc(p.id, a.id), cbg: 'var(--soft)', cfg: 'var(--accentText)' })).concat(v.actions || []) }); } if (p && p.kind !== 'credit' && p.kind !== 'salary' && !p.heldKeep && p.last4) { const ha = st.accounts.find((a) => a.type !== 'card' && accMatch(a, p.last4)); const free = ha ? (ha.held || []).filter((h) => !h.goalId) : []; const over = ha && free.length ? Math.round(Math.min(free.reduce((s2, h) => s2 + (Number(h.amount) || 0), 0), -availOf(ha)) * 1000) / 1000 : 0; if (over > 0.0005) v = Object.assign({}, v, { question: 'رصيد ' + accLabel(ha) + ' صار أقل من المبالغ المعزولة بـ' + fmt(over) + ' ⃄ (' + free.map((h) => h.title).join('، ') + '). صرفت منها؟ ' + v.question, bd: '#E0A458', actions: [{ label: 'إيه، نقّص المعزول ' + fmt(over), fn: () => this.trimHeld(ha.id, over, p.id), cbg: '#FBEBDD', cfg: '#8A4B1E' }, { label: 'لا، خلّه', fn: () => this.setState({ pending: this.state.pending.map((x) => (x.id === p.id ? Object.assign({}, x, { heldKeep: true }) : x)) }), cbg: 'var(--chip)', cfg: 'var(--ink2)' }].concat(v.actions || []) }); } return p && p.newSender ? Object.assign({}, v, { question: '⚠️ أول رسالة توصلني من "' + p.sender + '". تأكد إنها من البنك قبل لا توافق. ' + v.question, bd: '#E0A458' }) : v; }),
       recent: st.txns.filter((x) => !x.trip).slice(0, 8).map((t) => ({ k: 't', t, ts: t.ts || 0 }))
         .concat(st.income.map((x) => ({ k: 'i', x, ts: x.salary || (!x.once && !x.ts) ? (st.cycleStart || 0) : (x.ts || 0) })))
         .sort((a, b) => b.ts - a.ts).slice(0, 8).map((r, i) => {
