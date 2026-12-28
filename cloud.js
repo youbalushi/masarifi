@@ -379,4 +379,110 @@
 
     return v;
   };
+
+  // ===== المزامنة مع حسابك (إيميل وكلمة سر) =====
+  var CS_KEY = 'mz_cloud', PART = 200000;
+  function csGet() { try { return JSON.parse(localStorage.getItem(CS_KEY) || 'null'); } catch (e) { return null; } }
+  function csSet(o) { try { if (o) localStorage.setItem(CS_KEY, JSON.stringify(o)); else localStorage.removeItem(CS_KEY); } catch (e) {} var c = C(); if (c) c.setState({ csTick: Date.now() }); }
+  function csErr(e) { var t = e && e.text || ''; if (/الدخول المجهول/.test(t)) t = 'لازم يتفعّل الدخول بالإيميل في Firebase (Authentication ← Sign-in method ← Email/Password)'; return t || 'صار خطأ، جرّب مرة ثانية'; }
+  function csToken() {
+    var s = csGet();
+    if (!s || !s.refreshToken) return Promise.reject({ text: 'سجّل دخول أول' });
+    if (s.idToken && s.exp > Date.now() + 60000) return Promise.resolve(s.idToken);
+    return req('POST', 'https://securetoken.googleapis.com/v1/token?key=' + API_KEY, 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(s.refreshToken), null, true).then(function (j) {
+      var n = Object.assign({}, csGet() || s, { idToken: j.id_token, refreshToken: j.refresh_token, exp: Date.now() + Number(j.expires_in || 3600) * 1000 });
+      csSet(n); return n.idToken;
+    });
+  }
+  function hashOf(str) { var h = 0; for (var i = 0; i < str.length; i++) { h = ((h << 5) - h + str.charCodeAt(i)) | 0; } return h + ':' + str.length; }
+  function snapStr() { var c = C(); if (!c) return ''; var o = c.dataSnapshot(); delete o.at; return JSON.stringify(o); }
+  function devName() { return /iPhone|iPad/i.test(navigator.userAgent) ? 'آيفون' : 'أندرويد'; }
+  function csMeta(s, t) { return req('GET', DOCS + '/users/' + s.uid, null, t).then(function (d) { return d && d.fields ? fromFields(d.fields) : null; }, function (e) { if (e && e.status === 404) return null; throw e; }); }
+
+  var csBusy = false;
+  P.csPush = function (force) {
+    var self = this, s = csGet();
+    if (!s || !s.uid || (!s.ready && !force) || csBusy) return Promise.resolve(false);
+    var str = snapStr(), h = hashOf(str);
+    if (!force && s.hash === h) return Promise.resolve(false);
+    csBusy = true;
+    return csToken().then(function (t) {
+      var n = Math.max(1, Math.ceil(str.length / PART)), writes = [];
+      for (var i = 0; i < n; i++) writes.push(upd('users/' + s.uid + '/parts/p' + i, { d: str.slice(i * PART, (i + 1) * PART) }));
+      var at = Date.now();
+      writes.push(upd('users/' + s.uid, { at: at, parts: n, size: str.length, device: devName(), email: s.email, v: 1 }));
+      for (var k = n; k < (s.parts || 0); k++) writes.push(del('users/' + s.uid + '/parts/p' + k));
+      return req('POST', DOCS + ':commit', { writes: writes }, t).then(function () { csSet(Object.assign({}, csGet(), { hash: h, last: at, parts: n, ready: true, err: '' })); return true; });
+    }).then(function (r) { csBusy = false; return r; }, function (e) { csBusy = false; csSet(Object.assign({}, csGet(), { err: csErr(e) })); throw e; });
+  };
+  P.csPull = function () {
+    var self = this, s = csGet();
+    if (!s) return;
+    self.setState({ csBusy: true });
+    csToken().then(function (t) {
+      return csMeta(s, t).then(function (m) {
+        if (!m || !m.parts) throw { text: 'ما فيه نسخة في حسابك' };
+        var ps = [];
+        for (var i = 0; i < m.parts; i++) ps.push(req('GET', DOCS + '/users/' + s.uid + '/parts/p' + i, null, t));
+        return Promise.all(ps).then(function (docs) {
+          var str = docs.map(function (d) { return fromFields(d.fields).d || ''; }).join('');
+          var o = JSON.parse(str);
+          self.restoreData(o);
+          csSet(Object.assign({}, csGet(), { ready: true, hash: hashOf(str), last: m.at, parts: m.parts, err: '' }));
+        });
+      });
+    }).then(function () { self.setState({ csBusy: false, csAsk: null }); }, function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); });
+  };
+  P.csAuth = function (isNew) {
+    var self = this, st = this.state, em = lc(st.csEmail), pw = String(st.csPass || '');
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { this.say('اكتب إيميل صحيح'); return; }
+    if (pw.length < 6) { this.say('كلمة السر لازم ٦ أحرف أو أكثر'); return; }
+    this.setState({ csBusy: true });
+    req('POST', 'https://identitytoolkit.googleapis.com/v1/accounts:' + (isNew ? 'signUp' : 'signInWithPassword') + '?key=' + API_KEY, { email: em, password: pw, returnSecureToken: true }).then(function (j) {
+      var s = { email: em, uid: j.localId, idToken: j.idToken, refreshToken: j.refreshToken, exp: Date.now() + Number(j.expiresIn || 3600) * 1000, ready: false };
+      csSet(s);
+      self.setState({ csPass: '' });
+      return csMeta(s, s.idToken).then(function (m) {
+        if (m && m.parts) { self.setState({ csBusy: false, csAsk: { at: m.at, device: m.device || '' } }); return; }
+        return self.csPush(true).then(function () { self.setState({ csBusy: false }); self.say('تمام، بياناتك تنحفظ في حسابك من الحين'); });
+      });
+    }).catch(function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); });
+  };
+  P.csOut = function () { csSet(null); this.setState({ csAsk: null, csEmail: '' }); this.say('طلعت من الحساب. بياناتك باقية في الجوال'); };
+  P.csKeepLocal = function () {
+    var self = this;
+    this.setState({ csBusy: true });
+    this.csPush(true).then(function () { self.setState({ csBusy: false, csAsk: null }); self.say('تمام، رفعت بيانات هالجوال لحسابك'); }, function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); });
+  };
+  P.csResetPass = function () {
+    var self = this, em = lc(this.state.csEmail);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { this.say('اكتب إيميلك أول'); return; }
+    req('POST', 'https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=' + API_KEY, { requestType: 'PASSWORD_RESET', email: em }).then(function () { self.say('أرسلت لك رابط تغيير كلمة السر على ' + em); }, function (e) { self.say(csErr(e)); });
+  };
+  // مزامنة تلقائية: كل دقيقة إذا تغيّر شي، ولما تطلع من التطبيق
+  setInterval(function () { var c = C(); if (c && !c.state.locked) c.csPush(false).catch(function () {}); }, 60000);
+  var prevPause = window.__onPause;
+  window.__onPause = function () { try { prevPause && prevPause(); } catch (e) {} var c = C(); if (c) c.csPush(false).catch(function () {}); };
+  document.addEventListener('visibilitychange', function () { if (document.hidden) { var c = C(); if (c) c.csPush(false).catch(function () {}); } });
+
+  var rv2 = P.renderVals;
+  P.renderVals = function () {
+    var v = rv2.apply(this, arguments), self = this, st = this.state, s = csGet();
+    var when = function (ts) { if (!ts) return ''; var d = new Date(ts), n = new Date(), hm = (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); var days = Math.floor((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return (days === 0 ? 'اليوم' : days === 1 ? 'أمس' : d.getDate() + ' ' + AR_M[d.getMonth()]) + ' ' + hm; };
+    var ask = st.csAsk;
+    v.cs = {
+      out: !s, in: !!s, email: s ? s.email : '', busy: !!st.csBusy, notBusy: !st.csBusy,
+      status: !s ? '' : (s.err ? '⚠️ ' + s.err : (s.last ? 'آخر مزامنة: ' + when(s.last) : (s.ready ? 'تنحفظ أول نسخة…' : ''))), statusC: s && s.err ? '#9C2F3D' : 'var(--muted)',
+      emailV: st.csEmail || '', passV: st.csPass || '',
+      onEmail: function (e) { self.setState({ csEmail: e.target.value }); }, onPass: function (e) { self.setState({ csPass: e.target.value }); },
+      signIn: function () { self.csAuth(false); }, signUp: function () { self.csAuth(true); }, reset: function () { self.csResetPass(); },
+      syncNow: function () { self.setState({ csBusy: true }); self.csPush(true).then(function () { self.setState({ csBusy: false }); self.say('تمت المزامنة'); }, function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); }); },
+      pull: function () { self.setState({ csAsk: { at: (csGet() || {}).last || 0, device: '', manual: true } }); },
+      signOut: function () { self.csOut(); },
+      hasAsk: !!ask, askText: ask ? 'لقيت في حسابك نسخة من ' + (ask.device ? ask.device + ' ' : '') + when(ask.at) + '. ترجّعها لهالجوال؟ بيانات الجوال الحالية بتتبدل فيها.' : '',
+      askYes: function () { self.csPull(); }, askNo: function () { if (ask && ask.manual) self.setState({ csAsk: null }); else self.csKeepLocal(); },
+      askNoLabel: ask && ask.manual ? 'إلغاء' : 'لا، ارفع بيانات هالجوال بدالها'
+    };
+    return v;
+  };
 })();
