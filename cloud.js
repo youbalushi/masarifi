@@ -450,7 +450,7 @@
     return csMeta(s, s.idToken).then(function (m) {
       // أول تشغيل للتطبيق: إذا فيه نسخة في حسابك نرجّعها على طول، وإذا ما فيه نكمّل الإعداد باسم الحساب
       if (ob) {
-        if (m && m.parts) { self.setState({ csBusy: false }); return self.csPull(); }
+        if (m && m.parts) { self.setState({ csBusy: false, csAsk: { at: m.at, device: m.device || '', ob: true } }); return; }
         var pf = Object.assign({}, self.state.pf || {}, { email: s.email });
         if (!String(pf.name || '').trim()) pf.name = (s.email || '').split('@')[0];
         self.setState({ pf: pf, csBusy: false });
@@ -522,9 +522,15 @@
       syncNow: function () { self.setState({ csBusy: true }); self.csPush(true).then(function () { self.setState({ csBusy: false }); self.say('تمت المزامنة'); }, function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); }); },
       pull: function () { self.setState({ csAsk: { at: (csGet() || {}).last || 0, device: '', manual: true } }); },
       signOut: function () { self.csOut(); },
-      hasAsk: !!ask, askText: ask ? 'لقيت في حسابك نسخة من ' + (ask.device ? ask.device + ' ' : '') + when(ask.at) + '. ترجّعها لهالجوال؟ بيانات الجوال الحالية بتتبدل فيها.' : '',
-      askYes: function () { self.csPull(); }, askNo: function () { if (ask && ask.manual) self.setState({ csAsk: null }); else self.csKeepLocal(); },
-      askNoLabel: ask && ask.manual ? 'إلغاء' : 'لا، ارفع بيانات هالجوال بدالها'
+      hasAsk: !!ask, obAsk: !!(ask && ask.ob), askText: ask ? (ask.ob ? 'لقيت في حسابك نسخة من بياناتك' + (ask.device ? ' من ' + ask.device : '') + ' (آخر حفظ ' + when(ask.at) + '). تبي ترجّعها، أو تبدأ من جديد؟' : 'لقيت في حسابك نسخة من ' + (ask.device ? ask.device + ' ' : '') + when(ask.at) + '. ترجّعها لهالجوال؟ بيانات الجوال الحالية بتتبدل فيها.') : '',
+      askYes: function () { self.csPull(); },
+      askNo: function () {
+        if (ask && ask.manual) { self.setState({ csAsk: null }); return; }
+        if (ask && ask.ob) { var s2 = csGet() || {}, pf = Object.assign({}, self.state.pf || {}, { email: s2.email || '' }); if (!String(pf.name || '').trim()) pf.name = (s2.email || '').split('@')[0]; self.setState({ pf: pf }); self.saveProfile(); }
+        self.csKeepLocal();
+      },
+      askNoLabel: ask && ask.manual ? 'إلغاء' : (ask && ask.ob ? 'ابدأ من جديد (النسخة القديمة بتنمسح)' : 'لا، ارفع بيانات هالجوال بدالها'),
+      askYesLabel: ask && ask.ob ? 'استعيد بياناتي' : 'إيه، رجّعها'
     };
     return v;
   };
