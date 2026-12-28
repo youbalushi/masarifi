@@ -38,7 +38,7 @@
   tAr.tryDemo = 'الصق رسالة بنك';
   tEn.tryDemo = 'Paste a bank SMS';
   tAr.signUp = 'أضف اسمك'; tAr.signUpT = 'ملفك'; tAr.signUpB = 'اسمك يطلع في التطبيق. بياناتك كلها محفوظة على جوالك بس.';
-  tAr.profileB = 'اسمك وإيميلك محفوظين على جوالك بس، وما ينرسلون لأي جهة.';
+  tAr.profileB = 'ادخل بحساب Google عشان تنحفظ بياناتك في حسابك وترجعها لو غيّرت جوالك. أو اكتب اسمك وإيميلك، ويبقون على جوالك بس.';
   tEn.signUp = 'Add your name'; tEn.signUpT = 'Your profile'; tEn.signUpB = 'Your name shows in the app. All your data stays on this phone.';
   tEn.profileB = 'Your name and email stay on this phone only.';
   SAMPLES.length = 0;

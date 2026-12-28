@@ -444,18 +444,28 @@
       return self.csAfterLogin(s);
     }).catch(function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); });
   };
-  P.csAfterLogin = function (s) {
+  P.csAfterLogin = function (s, ob) {
     var self = this;
     csSet(s);
     return csMeta(s, s.idToken).then(function (m) {
+      // أول تشغيل للتطبيق: إذا فيه نسخة في حسابك نرجّعها على طول، وإذا ما فيه نكمّل الإعداد باسم الحساب
+      if (ob) {
+        if (m && m.parts) { self.setState({ csBusy: false }); return self.csPull(); }
+        var pf = Object.assign({}, self.state.pf || {}, { email: s.email });
+        if (!String(pf.name || '').trim()) pf.name = (s.email || '').split('@')[0];
+        self.setState({ pf: pf, csBusy: false });
+        self.saveProfile();
+        return self.csPush(true).then(function () { self.say('تمام، دخلت بـ ' + s.email + '، وبياناتك بتنحفظ في حسابك'); });
+      }
       if (m && m.parts) { self.setState({ csBusy: false, csAsk: { at: m.at, device: m.device || '' } }); return; }
       return self.csPush(true).then(function () { self.setState({ csBusy: false }); self.say('تمام، بياناتك تنحفظ في حسابك من الحين'); });
     });
   };
   // الدخول بحساب Google: يفتح صفحة الدخول في المتصفح، وهي ترجع الجلسة للتطبيق عن طريق رمز مؤقت
   var gPoll = null;
-  P.csGoogle = function () {
+  P.csGoogle = function (ob) {
     var self = this, k = rnd(24), t0 = Date.now();
+    if (ob) this.say('فتحت لك صفحة الدخول في المتصفح. اختر حسابك وارجع للتطبيق');
     if (gPoll) clearInterval(gPoll);
     this.setState({ csBusy: true, csWaitG: true });
     token().then(function () {
@@ -472,7 +482,7 @@
           fsCommit([del('handoff/' + k)]).catch(function () {});
           return req('POST', 'https://securetoken.googleapis.com/v1/token?key=' + API_KEY, 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(h.rt), null, true).then(function (j) {
             self.setState({ csWaitG: false });
-            return self.csAfterLogin({ email: lc(h.email), uid: j.user_id || h.uid, idToken: j.id_token, refreshToken: j.refresh_token, exp: Date.now() + Number(j.expires_in || 3600) * 1000, ready: false, google: true });
+            return self.csAfterLogin({ email: lc(h.email), uid: j.user_id || h.uid, idToken: j.id_token, refreshToken: j.refresh_token, exp: Date.now() + Number(j.expires_in || 3600) * 1000, ready: false, google: true }, ob);
           });
         }).catch(function (e) { busy = false; if (e && e.status === 404) return; if (e && e.status === 403) { clearInterval(gPoll); gPoll = null; self.setState({ csBusy: false, csWaitG: false }); self.say('ما عندي صلاحية أقرا رمز الدخول. تأكد من قاعدة handoff في Firestore'); } });
       }, 2500);
@@ -501,6 +511,8 @@
     var v = rv2.apply(this, arguments), self = this, st = this.state, s = csGet();
     var when = function (ts) { if (!ts) return ''; var d = new Date(ts), n = new Date(), hm = (d.getHours() < 10 ? '0' : '') + d.getHours() + ':' + (d.getMinutes() < 10 ? '0' : '') + d.getMinutes(); var days = Math.floor((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(d.getFullYear(), d.getMonth(), d.getDate())) / 864e5); return (days === 0 ? 'اليوم' : days === 1 ? 'أمس' : d.getDate() + ' ' + AR_M[d.getMonth()]) + ' ' + hm; };
     var ask = st.csAsk;
+    v.obGoogle = true;
+    v.googleSignIn = function () { self.csGoogle(true); };
     v.cs = {
       out: !s, in: !!s, email: s ? s.email : '', busy: !!st.csBusy, notBusy: !st.csBusy,
       status: !s ? '' : (s.err ? '⚠️ ' + s.err : (s.last ? 'آخر مزامنة: ' + when(s.last) : (s.ready ? 'تنحفظ أول نسخة…' : ''))), statusC: s && s.err ? '#9C2F3D' : 'var(--muted)',
