@@ -440,14 +440,45 @@
     this.setState({ csBusy: true });
     req('POST', 'https://identitytoolkit.googleapis.com/v1/accounts:' + (isNew ? 'signUp' : 'signInWithPassword') + '?key=' + API_KEY, { email: em, password: pw, returnSecureToken: true }).then(function (j) {
       var s = { email: em, uid: j.localId, idToken: j.idToken, refreshToken: j.refreshToken, exp: Date.now() + Number(j.expiresIn || 3600) * 1000, ready: false };
-      csSet(s);
       self.setState({ csPass: '' });
-      return csMeta(s, s.idToken).then(function (m) {
-        if (m && m.parts) { self.setState({ csBusy: false, csAsk: { at: m.at, device: m.device || '' } }); return; }
-        return self.csPush(true).then(function () { self.setState({ csBusy: false }); self.say('تمام، بياناتك تنحفظ في حسابك من الحين'); });
-      });
+      return self.csAfterLogin(s);
     }).catch(function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); });
   };
+  P.csAfterLogin = function (s) {
+    var self = this;
+    csSet(s);
+    return csMeta(s, s.idToken).then(function (m) {
+      if (m && m.parts) { self.setState({ csBusy: false, csAsk: { at: m.at, device: m.device || '' } }); return; }
+      return self.csPush(true).then(function () { self.setState({ csBusy: false }); self.say('تمام، بياناتك تنحفظ في حسابك من الحين'); });
+    });
+  };
+  // الدخول بحساب Google: يفتح صفحة الدخول في المتصفح، وهي ترجع الجلسة للتطبيق عن طريق رمز مؤقت
+  var gPoll = null;
+  P.csGoogle = function () {
+    var self = this, k = rnd(24), t0 = Date.now();
+    if (gPoll) clearInterval(gPoll);
+    this.setState({ csBusy: true, csWaitG: true });
+    token().then(function () {
+      var url = 'https://youbalushi.github.io/masarifi/login.html#' + k;
+      if (ok('openUrl')) M.A.openUrl(url); else window.open(url, '_blank');
+      var busy = false;
+      gPoll = setInterval(function () {
+        if (Date.now() - t0 > 5 * 60000) { clearInterval(gPoll); gPoll = null; self.setState({ csBusy: false, csWaitG: false }); self.say('انتهى وقت الدخول، جرّب مرة ثانية'); return; }
+        if (busy) return; busy = true;
+        fsGet('handoff/' + k).then(function (d) {
+          var h = d && d.fields ? fromFields(d.fields) : null;
+          if (!h || !h.rt) { busy = false; return; }
+          clearInterval(gPoll); gPoll = null;
+          fsCommit([del('handoff/' + k)]).catch(function () {});
+          return req('POST', 'https://securetoken.googleapis.com/v1/token?key=' + API_KEY, 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(h.rt), null, true).then(function (j) {
+            self.setState({ csWaitG: false });
+            return self.csAfterLogin({ email: lc(h.email), uid: j.user_id || h.uid, idToken: j.id_token, refreshToken: j.refresh_token, exp: Date.now() + Number(j.expires_in || 3600) * 1000, ready: false, google: true });
+          });
+        }).catch(function (e) { busy = false; if (e && e.status === 404) return; if (e && e.status === 403) { clearInterval(gPoll); gPoll = null; self.setState({ csBusy: false, csWaitG: false }); self.say('ما عندي صلاحية أقرا رمز الدخول. تأكد من قاعدة handoff في Firestore'); } });
+      }, 2500);
+    }).catch(function (e) { self.setState({ csBusy: false, csWaitG: false }); self.say(csErr(e)); });
+  };
+  P.csGoogleCancel = function () { if (gPoll) clearInterval(gPoll); gPoll = null; this.setState({ csBusy: false, csWaitG: false }); };
   P.csOut = function () { csSet(null); this.setState({ csAsk: null, csEmail: '' }); this.say('طلعت من الحساب. بياناتك باقية في الجوال'); };
   P.csKeepLocal = function () {
     var self = this;
@@ -475,7 +506,7 @@
       status: !s ? '' : (s.err ? '⚠️ ' + s.err : (s.last ? 'آخر مزامنة: ' + when(s.last) : (s.ready ? 'تنحفظ أول نسخة…' : ''))), statusC: s && s.err ? '#9C2F3D' : 'var(--muted)',
       emailV: st.csEmail || '', passV: st.csPass || '',
       onEmail: function (e) { self.setState({ csEmail: e.target.value }); }, onPass: function (e) { self.setState({ csPass: e.target.value }); },
-      signIn: function () { self.csAuth(false); }, signUp: function () { self.csAuth(true); }, reset: function () { self.csResetPass(); },
+      signIn: function () { self.csAuth(false); }, google: function () { self.csGoogle(); }, waitG: !!st.csWaitG, cancelG: function () { self.csGoogleCancel(); }, signUp: function () { self.csAuth(true); }, reset: function () { self.csResetPass(); },
       syncNow: function () { self.setState({ csBusy: true }); self.csPush(true).then(function () { self.setState({ csBusy: false }); self.say('تمت المزامنة'); }, function (e) { self.setState({ csBusy: false }); self.say(csErr(e)); }); },
       pull: function () { self.setState({ csAsk: { at: (csGet() || {}).last || 0, device: '', manual: true } }); },
       signOut: function () { self.csOut(); },
