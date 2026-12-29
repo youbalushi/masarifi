@@ -672,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.3.0';
-const APP_BUILD = '68';
+const APP_VERSION = '2.3.1';
+const APP_BUILD = '69';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -1037,20 +1037,41 @@ class Component extends DCLogic {
   moveBal(accounts, id, delta) {
     return accounts.map((x) => (x.id === id ? Object.assign({}, x, { balance: Math.round((x.balance + (x.type === 'card' ? -delta : delta)) * 1000) / 1000 }) : x));
   }
+  // من بطاقة رسالة بنك: نفتح صفحة التحويل بين الحسابات، وطرف الرسالة رصيده تحدّث من البنك أصلاً
+  openPendTransfer(pid) {
+    const st = this.state, p = st.pending.find((x) => x.id === pid);
+    if (!p) return;
+    const a = p.last4 ? st.accounts.find((x) => accMatch(x, p.last4)) : null;
+    const credit = p.kind === 'credit' || p.kind === 'salary';
+    const other = st.accounts.find((x) => !a || x.id !== a.id);
+    const tfr = { from: credit ? (other ? other.id : null) : (a ? a.id : null), to: credit ? (a ? a.id : null) : (other ? other.id : null), amount: String(p.amount || ''), note: '', pid: p.id, side: a ? (credit ? 'to' : 'from') : null };
+    this.setState({ modal: { type: 'transfer' }, tfr });
+  }
   doTransfer() {
     const st = this.state, f = st.tfr || {}, amt = parseFloat(f.amount);
     if (!f.from || !f.to) { this.say('اختر الحساب اللي تحول منه واللي تحول له'); return; }
     if (f.from === f.to) { this.say('اختر حسابين مختلفين'); return; }
     if (!(amt > 0)) { this.say('اكتب مبلغ التحويل'); return; }
     const fa = st.accounts.find((x) => x.id === f.from);
-    if (fa && fa.type !== 'card' && amt > availOf(fa) + 0.0005) { this.say('المبلغ أكبر من رصيد ' + accLabel(fa)); return; }
+    const pp = f.pid != null ? st.pending.find((x) => x.id === f.pid) : null;
+    const pa = pp && pp.last4 ? st.accounts.find((x) => accMatch(x, pp.last4)) : null;
+    // طرف الرسالة: رصيده تحدّث من البنك، فما نحركه مرة ثانية
+    const skipFrom = !!(pp && pa && pa.id === f.from && pp.kind !== 'credit' && pp.kind !== 'salary');
+    const skipTo = !!(pp && pa && pa.id === f.to && (pp.kind === 'credit' || pp.kind === 'salary'));
+    if (!pp && fa && fa.type !== 'card' && amt > availOf(fa) + 0.0005) { this.say('المبلغ أكبر من رصيد ' + accLabel(fa)); return; }
     const a2 = Math.round(amt * 1000) / 1000;
-    let accounts = this.moveBal(st.accounts, f.from, -a2);
-    accounts = this.moveBal(accounts, f.to, a2);
-    const m = { id: this.newId(), ts: Date.now(), dateShort: todayLabels().dateShort, from: f.from, to: f.to, amount: a2, note: (f.note || '').trim() };
-    this.setState({ accounts, moves: (st.moves || []).concat([m]), modal: null, tfr: null });
+    // إذا وصلت رسالة الطرف الثاني بنفس المبلغ، نشيلها بعد وما نحرك رصيده مرة ثانية
+    const fb = skipFrom ? st.accounts.find((x) => x.id === f.to) : skipTo ? fa : null;
+    const twin = pp && fb ? st.pending.find((x) => x.id !== pp.id && x.last4 && accMatch(fb, x.last4) && Math.abs((x.amount || 0) - a2) < 0.0005 && (skipFrom ? (x.kind === 'credit' || x.kind === 'salary') : (x.kind !== 'credit' && x.kind !== 'salary'))) : null;
+    let accounts = st.accounts;
+    if (!skipFrom && !(twin && skipTo)) accounts = this.moveBal(accounts, f.from, -a2);
+    if (!skipTo && !(twin && skipFrom)) accounts = this.moveBal(accounts, f.to, a2);
+    const m = { id: this.newId(), ts: Date.now(), dateShort: pp ? (pp.dateShort || todayLabels().dateShort) : todayLabels().dateShort, from: f.from, to: f.to, amount: a2, note: (f.note || '').trim(), fromMsg: !!pp };
+    const upd = { accounts, moves: (st.moves || []).concat([m]), modal: null, tfr: null };
+    if (pp) upd.pending = st.pending.filter((x) => x.id !== pp.id && (!twin || x.id !== twin.id));
+    this.setState(upd);
     const ta = st.accounts.find((x) => x.id === f.to);
-    this.say('حوّلت ' + fmt(a2) + ' ⃄ إلى ' + (ta ? accLabel(ta) : ''));
+    this.say(pp ? 'سجّلتها تحويل إلى ' + (ta ? accLabel(ta) : '') + '، وما انحسبت مصروف' : 'حوّلت ' + fmt(a2) + ' ⃄ إلى ' + (ta ? accLabel(ta) : ''));
   }
   undoTransfer(id) {
     const st = this.state, m = (st.moves || []).find((x) => x.id === id);
@@ -3161,8 +3182,9 @@ class Component extends DCLogic {
       const A = (label, fn, primary) => actions.push({ label, fn, cbg: primary ? 'var(--accent)' : 'var(--chip)', cfg: primary ? '#FFFFFF' : 'var(--ink2)' });
       const ign = () => this.dismiss(p.id, 'تجاهلتها، وما سجّلت شي');
       const hasIn = (st.loans || []).some((l) => l.dir === 'in' && !l.doneAt), hasOut = (st.loans || []).some((l) => l.dir === 'out' && !l.doneAt);
-      const LOUT = () => { A('سلفة لشخص', () => this.openLoan('give', p.id)); if (hasIn) A('سداد دين', () => this.openLoan('payback', p.id)); };
-      const LIN = () => { if (hasOut) A('رجّع سلفة', () => this.openLoan('getback', p.id)); A('استلفت من أحد', () => this.openLoan('borrow', p.id)); };
+      const XF = () => { if (st.accounts.length > 1) A('تحويل', () => this.openPendTransfer(p.id)); };
+      const LOUT = (noXf) => { if (!noXf) XF(); A('سلفة لشخص', () => this.openLoan('give', p.id)); if (hasIn) A('سداد دين', () => this.openLoan('payback', p.id)); };
+      const LIN = () => { XF(); if (hasOut) A('رجّع سلفة', () => this.openLoan('getback', p.id)); A('استلفت من أحد', () => this.openLoan('borrow', p.id)); };
       if (k === 'suggest' && sc) {
         sub = p.byName ? 'أضافها ' + p.byName + (d ? ' · ' + d : '') : 'رسالة البنك' + (p.last4 ? ' · ••' + p.last4 : '') + ' · ' + d;
         question = 'أظنها ' + sc.ar + '. أضيفها؟';
@@ -3178,12 +3200,12 @@ class Component extends DCLogic {
         title = p.merchant; sub = 'من حسابك ••' + p.last4 + ' · ' + d;
         question = 'تحويل بين حساباتك ولا مصروف؟ إذا مصروف، اختر فئته من تحت. والرصيد انخصم في الحالتين.'; path = ICONS.swap; showChips = true;
         A('تحويل · مو مصروف', () => this.dismiss(p.id, 'تمام، تحويل بين حساباتك وما يدخل المصاريف'), true);
-        LOUT(); A('تجاهل', ign);
+        LOUT(true); A('تجاهل', ign);
       } else if (k === 'transfer') {
         title = 'تحويل من حسابك ••' + p.last4; sub = 'عبر mBanking · ' + d;
         question = 'هالتحويل حق إيش؟'; path = ICONS.swap; showChips = true;
-        A('تحويل لحسابي · مو مصروف', () => this.dismiss(p.id, 'تمام، تحويل داخلي وما يدخل المصاريف'));
-        LOUT(); A('تجاهل', ign);
+        if (st.accounts.length > 1) A('تحويل لحسابي', () => this.openPendTransfer(p.id)); else A('تحويل لحسابي · مو مصروف', () => this.dismiss(p.id, 'تمام، تحويل داخلي وما يدخل المصاريف'));
+        LOUT(true); A('تجاهل', ign);
       } else if (k === 'internal' && p.single) {
         title = 'تحويل بين حساباتك'; sub = '••' + p.fromLast4 + ' ← ••' + p.toLast4 + ' · ' + d;
         question = 'تحويل بين حساباتك ولا مصروف؟ الرصيدين تحدّثوا.';
