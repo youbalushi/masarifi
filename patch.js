@@ -422,6 +422,7 @@
         if (!p && it.sender === 'share') self.say('ما قدرت أقرأ هالرسالة. تأكد إنها رسالة بنك فيها مبلغ');
         if (!p) return;
         if (it.id || realSender(it.sender)) tag(p.id, it.id, it.sender);
+        if (it.action === 'transfer' && p.kind !== 'newacc') { self.dismiss(p.id, 'تحويل بين حساباتك، وما انحسب مصروف'); return; }
         if (p.kind === 'newacc' && it.action === 'addacc') { self.newAccYes(p.id); return; }
         if (p.kind === 'newacc' && it.action === 'ignoreacc') { self.newAccNo(p.id); return; }
         if (it.action && String(it.action).indexOf('approve') === 0 && !p.dupKind) { var c1 = String(it.action).split(':')[1] || (p.kind === 'suggest' ? p.catId : null); if (c1 && (p.kind === 'suggest' || p.kind === 'unclear')) self.approveCat(p.id, c1); }
@@ -435,6 +436,7 @@
         if (!p) return;
         if (String(a.act).indexOf('approve') === 0 && !p.dupKind) { var c2 = String(a.act).split(':')[1] || (p.kind === 'suggest' ? p.catId : null); if (c2 && (p.kind === 'suggest' || p.kind === 'unclear')) self.approveCat(p.id, c2); }
         else if (a.act === 'ignore') self.setState({ pending: self.state.pending.filter(function (x) { return x.id !== p.id; }) });
+        else if (a.act === 'transfer' && p.kind !== 'newacc') self.dismiss(p.id, 'تحويل بين حساباتك، وما انحسب مصروف');
         else if (a.act === 'addacc' && p.kind === 'newacc') self.newAccYes(p.id);
         else if (a.act === 'ignoreacc' && p.kind === 'newacc') self.newAccNo(p.id);
       });
