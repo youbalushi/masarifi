@@ -672,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.3.1';
-const APP_BUILD = '69';
+const APP_VERSION = '2.3.2';
+const APP_BUILD = '70';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -1835,7 +1835,14 @@ class Component extends DCLogic {
     this.nk[key] = true;
     const nid = this.newId();
     this.setState({ chat: this.state.chat.concat([{ role: 'assistant', text, proactive: true }]), unread: this.state.unread + 1, nudge: text, advNotes: [{ id: nid, text }].concat(this.state.advNotes) });
-    if (this.state.screen !== 'advisor' && this.state.notif.advisor && this.state.perms.notif === 'granted') this.showHeads({ adv: nid, text });
+    // بدل البطاقة: سطر صغير في الرئيسية يطلع ثواني، مرة وحدة في اليوم. والرسالة كاملة في الإشعارات والمساعد
+    const d = new Date(), day = d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+    let last = ''; try { last = localStorage.getItem('mz_nudge_day') || ''; } catch (e) {}
+    if (this.state.screen !== 'advisor' && last !== day) {
+      try { localStorage.setItem('mz_nudge_day', day); } catch (e) {}
+      this.setState({ nudgeFlash: true });
+      clearTimeout(this.nzT); this.nzT = setTimeout(() => this.setState({ nudgeFlash: false }), 7000);
+    }
   }
   showHeads(h) {
     this.setState({ heads: h });
@@ -3864,7 +3871,7 @@ class Component extends DCLogic {
       goAdvisor: () => this.goAdvisorNow(), advBack: () => this.setState({ screen: this.state.advBack || 'home' }),
       showAdvisorFab: st.screen !== 'onboard' && st.screen !== 'advisor',
       unread: String(st.unread), hasUnread: st.unread > 0,
-      hasNudge: !!st.nudge, nudgeText: st.nudge,
+      hasNudge: !!st.nudge && !!st.nudgeFlash && st.screen === 'home', nudgeText: st.nudge,
       chatView: st.chat.map((m) => {
         const u = m.role === 'user';
         return { hasActions: !!(m.actions && m.actions.length), actions: (m.actions || []).map((l) => ({ label: l })), text: m.text, thinking: !!m.thinking && !m.text, proactive: !!m.proactive, justify: u ? 'flex-start' : 'flex-end', bg: u ? 'var(--accent)' : 'var(--surface)', fg: u ? '#FFFFFF' : 'var(--ink)', radius: u ? '18px 18px 6px 18px' : '18px 18px 18px 6px' };
