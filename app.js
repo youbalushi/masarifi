@@ -672,8 +672,8 @@ function signLeft(v) {
   return v;
 }
 const SEASON_OFF = { health: 1, bills: 1, fuel: 1, gov: 1, subs: 1, fixed: 1, inst: 1, transport: 1 };
-const APP_VERSION = '2.3.2';
-const APP_BUILD = '70';
+const APP_VERSION = '2.3.3';
+const APP_BUILD = '71';
 
 function makeInitialState() {
   const now0 = new Date();
@@ -3602,7 +3602,7 @@ class Component extends DCLogic {
     const remainCycle = incomeSum - allSpent - instUnpaid - fixedOnly - goalsMonthly;
     const safeVal = remainCycle / daysLeft;
     const safe = {
-      show: incomeSum > 0, label: safeVal >= 0 ? 'تقدر تصرف اليوم' : 'تعدّيت ميزانية الشهر بـ',
+      show: false, label: safeVal >= 0 ? 'تقدر تصرف اليوم' : 'تعدّيت ميزانية الشهر بـ',
       value: fmt(Math.max(0, safeVal >= 0 ? safeVal : -remainCycle)), color: safeVal >= 0 ? 'var(--ink)' : '#9C2F3D',
       sub: safeVal >= 0 ? 'وتظل ميزانيتك تمام لين الراتب الجاي · باقي ' + daysLeft + ' يوم' : 'حاول تخفف الصرف لين الراتب الجاي',
       bg: safeVal >= 0 ? 'var(--soft)' : '#F6E1E3', fg: safeVal >= 0 ? 'var(--accentText)' : '#9C2F3D'
